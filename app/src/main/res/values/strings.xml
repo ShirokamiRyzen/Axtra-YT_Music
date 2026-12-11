@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YT Music for Axtra</string>
+    <string name="source_label">YouTube Music</string>
+
+    <string name="host_section">Axtra MP Host</string>
+    <string name="host_ready">Axtra MP is installed and ready. Enable this plugin in Music folder → Network.</string>
+    <string name="host_missing">Axtra MP is not installed on this device.</string>
+    <string name="host_too_old">Update Axtra MP to use this plugin.</string>
+    <string name="open_host">Open Axtra MP</string>
+
+    <string name="playback_section">Playback</string>
+    <string name="quality_label">Audio quality</string>
+    <string name="quality_auto">Auto (Highest)</string>
+    <string name="quality_high">High (Opus / AAC)</string>
+    <string name="quality_low">Low (Data saver)</string>
+
+    <string name="client_label">Preferred stream client</string>
+    <string name="client_auto">Auto (visionOS → VR → iOS)</string>
+    <string name="client_android_vr">Android VR</string>
+    <string name="client_visionos">visionOS</string>
+    <string name="client_ios">iOS</string>
+
+    <string name="account_section">Account (Optional)</string>
+    <string name="cookie_hint">Paste YouTube Music Cookie header (optional; works without login)</string>
+    <string name="save">Save</string>
+    <string name="clear">Clear</string>
+    <string name="cookie_saved">Cookie saved</string>
+    <string name="cookie_saved_incomplete">Cookie saved, but missing __Secure-3PAPISID/SAPISID (copy full Cookie header from Network tab for login)</string>
+    <string name="cookie_cleared">Cookie cleared</string>
+
+    <string name="diagnostics_section">Diagnostics</string>
+    <string name="run_test">Test Search &amp; Stream</string>
+    <string name="test_running">Testing search and stream resolution…</string>
+    <string name="test_idle">Tap to verify YouTube Music search and direct stream playback.</string>
+</resources>
