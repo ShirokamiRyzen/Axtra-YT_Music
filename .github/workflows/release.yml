@@ -85,7 +85,9 @@ jobs:
           EOF
 
       - name: Run unit tests & build signed release APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease
 
       - name: Prepare release artifacts
         id: artifact
