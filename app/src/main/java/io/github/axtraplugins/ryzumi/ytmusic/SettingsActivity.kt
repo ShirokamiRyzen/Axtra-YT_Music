@@ -354,14 +354,48 @@ class SettingsActivity : Activity() {
 
             sb.appendLine("Search OK (${searchMs} ms, ${results.size} hits)")
             sb.appendLine("Track: ${firstSong.title} - ${firstSong.artist ?: "Unknown"}")
-            sb.appendLine("URI: ${firstSong.uri}")
+            sb.appendLine("URI: ${firstSong.uri} (${firstSong.durationMs / 1000}s)")
 
             val t1 = System.currentTimeMillis()
             val stream = source.stream(firstSong.uri)
             val streamMs = System.currentTimeMillis() - t1
-            sb.appendLine("Stream OK (${streamMs} ms)")
-            sb.appendLine("Format: ${stream.mimeType} @ ${stream.bitrate / 1000} kbps")
-            sb.append("Expires in: ${stream.expiresInSec} s")
+            val lufs = stream.loudnessLufs?.let { "%.1f LUFS".format(it) } ?: "n/a"
+            sb.appendLine("Stream OK (${streamMs} ms) [${stream.format}/${stream.cache}]")
+            sb.appendLine("Format: ${stream.mimeType} @ ${stream.bitrate / 1000} kbps, $lufs, exp ${stream.expiresInSec}s")
+
+            val t2 = System.currentTimeMillis()
+            val lyrics = runCatching { source.lyrics(firstSong.uri) }.getOrNull()
+            val lyricsMs = System.currentTimeMillis() - t2
+            if (lyrics != null) {
+                val isTimed = Regex("""\[\d{2}:\d{2}\.\d{2}\]""").containsMatchIn(lyrics.text)
+                val kind = if (isTimed) "Timed LRC" else "Plain"
+                sb.appendLine("Lyrics OK (${lyricsMs} ms): $kind (${lyrics.credit ?: "YT Music"})")
+            } else {
+                sb.appendLine("Lyrics: none (${lyricsMs} ms)")
+            }
+
+            val t3 = System.currentTimeMillis()
+            val video = runCatching { source.video(firstSong.uri, 720) }.getOrNull()
+            val videoMs = System.currentTimeMillis() - t3
+            if (video != null) {
+                sb.appendLine("Video OK (${videoMs} ms): ${video.height}p [${video.stream.format}] ${video.title}")
+            } else {
+                sb.appendLine("Video: none (${videoMs} ms)")
+            }
+
+            val t4 = System.currentTimeMillis()
+            val feed = runCatching { source.feed() }.getOrNull().orEmpty()
+            val feedMs = System.currentTimeMillis() - t4
+            sb.appendLine("Feed OK (${feedMs} ms): ${feed.size} tracks")
+
+            val library = runCatching { AxtraLibrary.connect(this) }.getOrNull()
+            val access = runCatching { library?.access() }.getOrNull()
+            val plCount = if (access == LibraryAccess.READ || access == LibraryAccess.EDIT) {
+                runCatching { library?.playlists()?.size }.getOrNull()
+            } else {
+                null
+            }
+            sb.append("Library: ${access?.name ?: "UNAVAILABLE"}${plCount?.let { " ($it playlists)" }.orEmpty()}")
         } catch (e: Exception) {
             sb.append("Failed: ${e.javaClass.simpleName}: ${e.message}")
         }

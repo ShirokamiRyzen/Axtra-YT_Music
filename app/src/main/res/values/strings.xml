@@ -42,7 +42,7 @@
     <string name="import_link_btn">Import Playlist / Album</string>
 
     <string name="diagnostics_section">Diagnostics</string>
-    <string name="run_test">Test Search &amp; Stream</string>
-    <string name="test_running">Testing search and stream resolution…</string>
-    <string name="test_idle">Tap to verify YouTube Music search and direct stream playback.</string>
+    <string name="run_test">Run Full Diagnostics</string>
+    <string name="test_running">Testing search, stream, lyrics, video, feed &amp; library…</string>
+    <string name="test_idle">Tap to verify Search, Stream, Timed Lyrics, Music Video, Feed, and Axtra Library.</string>
 </resources>
