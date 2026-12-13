@@ -23,14 +23,22 @@ class InnerTubeClient(
     private val plainProbeHttp: OkHttpClient = defaultProbeClient(),
 ) {
     @Volatile
-    private var cachedVisitorData: String? = null
+    private var cachedCatalogVisitorData: String? = null
+
+    @Volatile
+    private var cachedAnonymousVisitorData: String? = null
 
     @Volatile
     private var lastCookieHash: Int? = null
 
     fun clearSession() {
-        cachedVisitorData = null
+        cachedCatalogVisitorData = null
+        cachedAnonymousVisitorData = null
         lastCookieHash = null
+    }
+
+    fun resetAnonymousVisitorData() {
+        cachedAnonymousVisitorData = null
     }
 
     @Throws(IOException::class)
@@ -113,10 +121,13 @@ class InnerTubeClient(
     }
 
     /**
-     * Fetches fresh visitorData from YouTube Music's sw.js_data endpoint when none is cached.
+     * Fetches fresh anonymous visitorData from YouTube Music's sw.js_data endpoint
+     * for non-cookie stream clients (`VISIONOS`, `ANDROID_VR`, `IOS`, `TVHTML5_SIMPLY`).
+     * Kept isolated from `WEB_REMIX` / `ANDROID_MUSIC` (which may carry cookies or mobile tokens
+     * that cause `VISIONOS` HTTP 400 and `ANDROID_VR` 403/bot-check rejections).
      */
     fun ensureVisitorData(): String? {
-        cachedVisitorData?.takeIf { it.isNotBlank() }?.let { return it }
+        cachedAnonymousVisitorData?.takeIf { it.isNotBlank() }?.let { return it }
         val request = Request.Builder()
             .url("https://music.youtube.com/sw.js_data")
             .header("User-Agent", YouTubeClient.WEB_REMIX.userAgent)
@@ -135,7 +146,7 @@ class InnerTubeClient(
                     ?.optJSONArray(0)
                     ?.optString(13)
                     ?.takeIf { it.isNotBlank() }
-                if (vd != null) cachedVisitorData = vd
+                if (vd != null) cachedAnonymousVisitorData = vd
                 vd
             }
         }.getOrNull()
@@ -208,10 +219,15 @@ class InnerTubeClient(
         val activeCookie = if (useCookies && client.supportsCookies) config.cookie else null
         val cookieHash = activeCookie?.hashCode()
         if (useCookies && client.supportsCookies && cookieHash != lastCookieHash) {
-            cachedVisitorData = null
+            cachedCatalogVisitorData = null
             lastCookieHash = cookieHash
         }
-        val visitorData = cachedVisitorData
+        val isAnonymousStreamClient = !client.supportsCookies
+        val visitorData = if (isAnonymousStreamClient) {
+            cachedAnonymousVisitorData
+        } else {
+            cachedCatalogVisitorData
+        }
         body.put(
             "context",
             client.buildContextJson(
@@ -262,7 +278,11 @@ class InnerTubeClient(
             json.optJSONObject("responseContext")
                 ?.optString("visitorData")
                 ?.takeIf { it.isNotBlank() }
-                ?.let { cachedVisitorData = it }
+                ?.let { vd ->
+                    if (!isAnonymousStreamClient && client == YouTubeClient.WEB_REMIX) {
+                        cachedCatalogVisitorData = vd
+                    }
+                }
             return json
         }
     }

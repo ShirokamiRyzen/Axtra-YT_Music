@@ -76,6 +76,12 @@ class YtMusicLiveTest {
         val videoMs = System.currentTimeMillis() - tVideo
         println("LIVE VIDEO (${videoMs}ms): title=${video?.title} | height=${video?.height} | format=${video?.stream?.format} | mime=${video?.stream?.mimeType}")
 
+        // 4e. Verify stream() still works for a second song AFTER lyrics() (ANDROID_MUSIC) and video() ran
+        val secondSong = similar.first()
+        val secondStream = source.stream(secondSong.uri)
+        println("LIVE STREAM #2 AFTER LYRICS/VIDEO: ${secondSong.title} -> ${secondStream.mimeType} @ ${secondStream.bitrate}bps")
+        assertTrue(secondStream.uri.startsWith("https://"))
+
         // 5. Search & load album
         val albumResults = source.search("Random Access Memories Daft Punk", NetKind.ALBUMS)
         val firstAlbum = albumResults.filterIsInstance<NetResult.Album>().firstOrNull()

@@ -87,6 +87,9 @@ class YtMusicStreamResolver(
             val response = try {
                 client.player(videoId = videoId, client = ytClient)
             } catch (e: IOException) {
+                if (e.message?.contains("HTTP 400") == true) {
+                    client.resetAnonymousVisitorData()
+                }
                 markClientFailed(videoId, ytClient.key)
                 errors += "${ytClient.key}: ${e.message}"
                 continue

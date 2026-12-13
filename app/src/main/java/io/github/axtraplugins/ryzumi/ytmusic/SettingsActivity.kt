@@ -349,7 +349,11 @@ class SettingsActivity : Activity() {
             val t0 = System.currentTimeMillis()
             val results = source.search("Rick Astley Never Gonna Give You Up", NetKind.SONGS)
             val searchMs = System.currentTimeMillis() - t0
-            val firstSong = results.filterIsInstance<NetResult.Song>().firstOrNull()?.track
+            val songs = results.filterIsInstance<NetResult.Song>().map { it.track }
+            val firstSong = songs.firstOrNull {
+                it.artist?.contains("Rick Astley", ignoreCase = true) == true
+            } ?: runCatching { source.song("ytmusic:lYBUbBu4W08") }.getOrNull()
+                ?: songs.firstOrNull()
                 ?: return "Search returned 0 songs (${searchMs} ms)"
 
             sb.appendLine("Search OK (${searchMs} ms, ${results.size} hits)")

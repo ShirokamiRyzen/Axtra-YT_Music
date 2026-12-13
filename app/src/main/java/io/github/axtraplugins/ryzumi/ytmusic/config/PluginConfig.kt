@@ -69,8 +69,16 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
         }
 
     override var languageCode: String
-        get() = prefs.getString(KEY_LANG, null)?.takeIf { it.isNotBlank() }
-            ?: Locale.getDefault().language.ifBlank { "en" }
+        get() {
+            val raw = prefs.getString(KEY_LANG, null)?.takeIf { it.isNotBlank() }
+                ?: Locale.getDefault().language.ifBlank { "en" }
+            return when (raw.lowercase()) {
+                "in" -> "id"
+                "iw" -> "he"
+                "ji" -> "yi"
+                else -> raw
+            }
+        }
         set(value) {
             val cleaned = value.trim().takeIf { it.isNotEmpty() }
             if (cleaned == null) prefs.edit().remove(KEY_LANG).apply()
