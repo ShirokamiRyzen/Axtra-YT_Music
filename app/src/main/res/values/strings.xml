@@ -30,6 +30,17 @@
     <string name="cookie_saved_incomplete">Cookie saved, but missing __Secure-3PAPISID/SAPISID (copy full Cookie header from Network tab for login)</string>
     <string name="cookie_cleared">Cookie cleared</string>
 
+    <string name="library_section">Axtra Library Sync</string>
+    <string name="library_checking">Checking Axtra Library permission…</string>
+    <string name="library_unavailable">Axtra MP 0.2.0+ Library API is not available on this device.</string>
+    <string name="library_access_none">Library access: None (enable Read &amp; change in Axtra MP → Network → YouTube Music to import playlists).</string>
+    <string name="library_access_read">Library access: Read only (enable Read &amp; change in Axtra MP to import playlists).</string>
+    <string name="library_access_edit">Library access: Read &amp; change (ready to import/sync playlists).</string>
+    <string name="import_liked">Import Liked</string>
+    <string name="import_mix">Import Home Mix</string>
+    <string name="import_link_hint">Paste YT Music playlist/album link or ID to import…</string>
+    <string name="import_link_btn">Import Playlist / Album</string>
+
     <string name="diagnostics_section">Diagnostics</string>
     <string name="run_test">Test Search &amp; Stream</string>
     <string name="test_running">Testing search and stream resolution…</string>

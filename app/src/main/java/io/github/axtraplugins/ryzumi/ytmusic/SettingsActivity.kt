@@ -11,12 +11,18 @@ import android.widget.EditText
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import frb.axtra.network.AxtraLibrary
+import frb.axtra.network.LibraryAccess
+import frb.axtra.network.LibraryRefused
 import frb.axtra.network.NetKind
+import frb.axtra.network.NetLink
 import frb.axtra.network.NetResult
+import frb.axtra.network.NetTrack
 import frb.axtra.network.NetworkHost
 import io.github.axtraplugins.ryzumi.ytmusic.config.AudioQuality
 import io.github.axtraplugins.ryzumi.ytmusic.config.PrefsYtMusicConfig
 import io.github.axtraplugins.ryzumi.ytmusic.config.StreamClientPreference
+import io.github.axtraplugins.ryzumi.ytmusic.parser.YtMusicLinkParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +44,12 @@ class SettingsActivity : Activity() {
     private lateinit var clientSpinner: Spinner
     private lateinit var offlineCacheCheckBox: CheckBox
     private lateinit var cookieInput: EditText
+    private lateinit var libraryStatusView: TextView
+    private lateinit var importLikedButton: Button
+    private lateinit var importMixButton: Button
+    private lateinit var importLinkInput: EditText
+    private lateinit var importLinkButton: Button
+    private lateinit var libraryOutputView: TextView
     private lateinit var testButton: Button
     private lateinit var testOutputView: TextView
 
@@ -52,6 +64,12 @@ class SettingsActivity : Activity() {
         clientSpinner = findViewById(R.id.spinner_client)
         offlineCacheCheckBox = findViewById(R.id.checkbox_offline_cache)
         cookieInput = findViewById(R.id.input_cookie)
+        libraryStatusView = findViewById(R.id.library_status)
+        importLikedButton = findViewById(R.id.btn_import_liked)
+        importMixButton = findViewById(R.id.btn_import_mix)
+        importLinkInput = findViewById(R.id.input_import_link)
+        importLinkButton = findViewById(R.id.btn_import_link)
+        libraryOutputView = findViewById(R.id.library_output)
         testButton = findViewById(R.id.btn_test)
         testOutputView = findViewById(R.id.test_output)
 
@@ -59,12 +77,14 @@ class SettingsActivity : Activity() {
         setupClientSpinner()
         setupOfflineCacheToggle()
         setupCookieControls()
+        setupLibraryControls()
         setupSelfTest()
     }
 
     override fun onResume() {
         super.onResume()
         refreshHostStatus()
+        refreshLibraryStatus()
     }
 
     override fun onDestroy() {
@@ -166,6 +186,148 @@ class SettingsActivity : Activity() {
         val hasSapisid = "__Secure-3PAPISID" in keys || "SAPISID" in keys || "__Secure-1PAPISID" in keys
         val hasSession = "__Secure-3PSID" in keys || "__Secure-1PSID" in keys || "SID" in keys
         return hasSapisid && hasSession
+    }
+
+    private fun setupLibraryControls() {
+        importLikedButton.setOnClickListener {
+            if (config.cookie.isNullOrBlank()) {
+                showLibraryOutput("Save a valid YouTube Music cookie first to import Liked Music.")
+                return@setOnClickListener
+            }
+            runLibraryImport("Importing Liked Music from YouTube Music…") { source ->
+                val list = source.playlist("LM")
+                "YT Music • Liked" to list.tracks
+            }
+        }
+        importMixButton.setOnClickListener {
+            runLibraryImport("Importing Home Mix from YouTube Music…") { source ->
+                val tracks = source.feed()
+                "YT Music • Home Mix" to tracks
+            }
+        }
+        importLinkButton.setOnClickListener {
+            val raw = importLinkInput.text?.toString()?.trim().orEmpty()
+            if (raw.isEmpty()) {
+                showLibraryOutput("Paste a YouTube Music playlist or album link/ID first.")
+                return@setOnClickListener
+            }
+            runLibraryImport("Loading playlist/album from YouTube Music…") { source ->
+                when (val parsed = YtMusicLinkParser.parse(raw)) {
+                    is NetLink.Album -> {
+                        val album = source.album(parsed.id)
+                        "YT Music • ${album.title}" to album.tracks
+                    }
+                    is NetLink.Playlist -> {
+                        val pl = source.playlist(parsed.id)
+                        "YT Music • ${pl.title}" to pl.tracks
+                    }
+                    is NetLink.Song -> {
+                        val listId = parsed.playlistId
+                        if (!listId.isNullOrBlank()) {
+                            val pl = source.playlist(listId)
+                            "YT Music • ${pl.title}" to pl.tracks
+                        } else {
+                            val track = source.song(parsed.uri)
+                            "YT Music • Saved" to listOf(track)
+                        }
+                    }
+                    else -> {
+                        val pl = if (raw.startsWith("MPREb_") || raw.startsWith("OLAK5uy_")) {
+                            source.album(raw)
+                        } else {
+                            source.playlist(raw)
+                        }
+                        "YT Music • ${pl.title}" to pl.tracks
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshLibraryStatus() {
+        scope.launch {
+            val access = withContext(Dispatchers.IO) {
+                runCatching { AxtraLibrary.connect(this@SettingsActivity)?.access() }.getOrNull()
+            }
+            val textRes = when (access) {
+                null -> R.string.library_unavailable
+                LibraryAccess.NONE -> R.string.library_access_none
+                LibraryAccess.READ -> R.string.library_access_read
+                LibraryAccess.EDIT -> R.string.library_access_edit
+            }
+            libraryStatusView.setText(textRes)
+            val canEdit = access == LibraryAccess.EDIT
+            importLikedButton.isEnabled = canEdit
+            importMixButton.isEnabled = canEdit
+            importLinkButton.isEnabled = canEdit
+        }
+    }
+
+    private fun runLibraryImport(
+        progressMessage: String,
+        loader: suspend (YtMusicNetworkSource) -> Pair<String, List<NetTrack>>,
+    ) {
+        setLibraryButtonsEnabled(false)
+        showLibraryOutput(progressMessage)
+        scope.launch {
+            val resultText = withContext(Dispatchers.IO) {
+                try {
+                    val library = AxtraLibrary.connect(this@SettingsActivity)
+                        ?: return@withContext getString(R.string.library_unavailable)
+                    if (library.access() != LibraryAccess.EDIT) {
+                        return@withContext "Grant 'Read & change' Library access in Axtra MP → Network → YouTube Music first."
+                    }
+                    val source = YtMusicNetworkSource(config)
+                    val (rawName, tracks) = loader(source)
+                    if (tracks.isEmpty()) {
+                        return@withContext "No tracks found to import."
+                    }
+                    val playlistName = rawName.trim().take(100).ifBlank { "YT Music Import" }
+                    val existing = library.playlists().firstOrNull { it.yours && it.name == playlistName }
+                    val playlistId = existing?.id ?: library.createPlaylist(playlistName)
+                    val existingUris = if (existing != null) {
+                        buildSet {
+                            var offset = 0
+                            while (true) {
+                                val page = library.playlist(playlistId, offset = offset, limit = 500)
+                                if (page.isEmpty()) break
+                                for (entry in page) {
+                                    entry.song.uri?.let(::add)
+                                }
+                                if (page.size < 500) break
+                                offset += page.size
+                            }
+                        }
+                    } else {
+                        emptySet()
+                    }
+                    val toAdd = tracks.filter { it.uri !in existingUris }
+                    var addedCount = 0
+                    for (chunk in toAdd.chunked(200)) {
+                        addedCount += library.addTracks(playlistId, chunk)
+                    }
+                    val action = if (existing != null) "Synced" else "Imported"
+                    "$action '$playlistName': +$addedCount tracks (${tracks.size} total in YT Music)."
+                } catch (e: LibraryRefused) {
+                    "Refused by Axtra MP (${e.reason}): ${e.message}"
+                } catch (e: Exception) {
+                    "Import failed: ${e.javaClass.simpleName}: ${e.message}"
+                }
+            }
+            showLibraryOutput(resultText)
+            refreshLibraryStatus()
+        }
+    }
+
+    private fun setLibraryButtonsEnabled(enabled: Boolean) {
+        importLikedButton.isEnabled = enabled
+        importMixButton.isEnabled = enabled
+        importLinkButton.isEnabled = enabled
+    }
+
+    private fun showLibraryOutput(message: String) {
+        libraryOutputView.visibility = View.VISIBLE
+        libraryOutputView.text = message
     }
 
     private fun setupSelfTest() {
