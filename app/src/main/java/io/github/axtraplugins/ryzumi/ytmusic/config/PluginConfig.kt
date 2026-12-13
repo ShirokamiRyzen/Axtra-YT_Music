@@ -21,6 +21,8 @@ enum class StreamClientPreference {
 interface YtMusicConfig {
     val audioQuality: AudioQuality
     val streamClient: StreamClientPreference
+    val allowOfflineCache: Boolean
+        get() = true
     val cookie: String?
     val languageCode: String
     val countryCode: String
@@ -47,6 +49,12 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
             ?: StreamClientPreference.AUTO
         set(value) {
             prefs.edit().putString(KEY_STREAM_CLIENT, value.name).apply()
+        }
+
+    override var allowOfflineCache: Boolean
+        get() = prefs.getBoolean(KEY_OFFLINE_CACHE, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_OFFLINE_CACHE, value).apply()
         }
 
     override var cookie: String?
@@ -82,6 +90,7 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
         val obj = JSONObject().apply {
             put(KEY_QUALITY, audioQuality.name)
             put(KEY_STREAM_CLIENT, streamClient.name)
+            put(KEY_OFFLINE_CACHE, allowOfflineCache)
             prefs.getString(KEY_LANG, null)?.takeIf { it.isNotBlank() }?.let { put(KEY_LANG, it) }
             prefs.getString(KEY_COUNTRY, null)?.takeIf { it.isNotBlank() }?.let { put(KEY_COUNTRY, it) }
         }
@@ -96,6 +105,9 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
         obj.optString(KEY_STREAM_CLIENT).takeIf { it.isNotBlank() }?.let { name ->
             runCatching { StreamClientPreference.valueOf(name) }.getOrNull()?.let { streamClient = it }
         }
+        if (obj.has(KEY_OFFLINE_CACHE)) {
+            allowOfflineCache = obj.optBoolean(KEY_OFFLINE_CACHE, true)
+        }
         if (obj.has(KEY_LANG)) {
             languageCode = obj.optString(KEY_LANG, "")
         }
@@ -108,6 +120,7 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
         private const val PREFS_NAME = "ytmusic_plugin_prefs"
         private const val KEY_QUALITY = "audio_quality"
         private const val KEY_STREAM_CLIENT = "stream_client"
+        private const val KEY_OFFLINE_CACHE = "offline_cache"
         private const val KEY_COOKIE = "cookie"
         private const val KEY_LANG = "lang"
         private const val KEY_COUNTRY = "country"

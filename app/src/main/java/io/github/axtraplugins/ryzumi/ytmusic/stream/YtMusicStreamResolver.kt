@@ -65,7 +65,8 @@ class YtMusicStreamResolver(
     @Throws(IOException::class)
     fun resolve(videoId: String): NetStream {
         val quality = config.audioQuality
-        val cacheKey = "$videoId:${quality.name}"
+        val streamCachePolicy = currentCachePolicy()
+        val cacheKey = "$videoId:${quality.name}:${streamCachePolicy.name}"
         getCached(cacheKey)?.let { return it }
 
         client.ensureVisitorData()
@@ -141,6 +142,7 @@ class YtMusicStreamResolver(
                         headers = acceptedHeaders,
                         loudnessLufs = loudnessLufs,
                         format = NetStream.Format.FILE,
+                        cache = streamCachePolicy,
                     )
                     lastSuccessfulClientKey = ytClient.key
                     putCached(cacheKey, netStream, expiresInSec)
@@ -169,6 +171,7 @@ class YtMusicStreamResolver(
                         headers = hlsHeaders,
                         loudnessLufs = loudnessLufs,
                         format = NetStream.Format.HLS,
+                        cache = streamCachePolicy,
                     )
                     lastSuccessfulClientKey = ytClient.key
                     putCached(cacheKey, netStream, expiresInSec)
@@ -263,6 +266,9 @@ class YtMusicStreamResolver(
         }
     }
 
+    private fun currentCachePolicy(): NetStream.Cache =
+        if (config.allowOfflineCache) NetStream.Cache.KEEP else NetStream.Cache.NONE
+
     private fun isLikelyPreview(formatDurationMs: Long?, expectedDurationMs: Long?): Boolean {
         if (formatDurationMs == null || expectedDurationMs == null) return false
         if (expectedDurationMs < 45_000L) return false
@@ -335,6 +341,7 @@ class YtMusicStreamResolver(
                         expiresInSec = expiresInSec,
                         headers = acceptedHeaders,
                         format = NetStream.Format.FILE,
+                        cache = currentCachePolicy(),
                     )
                     return NetVideo(
                         stream = stream,
@@ -366,6 +373,7 @@ class YtMusicStreamResolver(
                         expiresInSec = expiresInSec,
                         headers = hlsHeaders,
                         format = NetStream.Format.HLS,
+                        cache = currentCachePolicy(),
                     )
                     return NetVideo(
                         stream = stream,

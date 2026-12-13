@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.Spinner
 import android.widget.TextView
@@ -35,6 +36,7 @@ class SettingsActivity : Activity() {
     private lateinit var openHostButton: Button
     private lateinit var qualitySpinner: Spinner
     private lateinit var clientSpinner: Spinner
+    private lateinit var offlineCacheCheckBox: CheckBox
     private lateinit var cookieInput: EditText
     private lateinit var testButton: Button
     private lateinit var testOutputView: TextView
@@ -48,12 +50,14 @@ class SettingsActivity : Activity() {
         openHostButton = findViewById(R.id.btn_open_host)
         qualitySpinner = findViewById(R.id.spinner_quality)
         clientSpinner = findViewById(R.id.spinner_client)
+        offlineCacheCheckBox = findViewById(R.id.checkbox_offline_cache)
         cookieInput = findViewById(R.id.input_cookie)
         testButton = findViewById(R.id.btn_test)
         testOutputView = findViewById(R.id.test_output)
 
         setupQualitySpinner()
         setupClientSpinner()
+        setupOfflineCacheToggle()
         setupCookieControls()
         setupSelfTest()
     }
@@ -123,6 +127,13 @@ class SettingsActivity : Activity() {
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+    }
+
+    private fun setupOfflineCacheToggle() {
+        offlineCacheCheckBox.isChecked = config.allowOfflineCache
+        offlineCacheCheckBox.setOnCheckedChangeListener { _, isChecked ->
+            config.allowOfflineCache = isChecked
         }
     }
 
