@@ -70,14 +70,12 @@ data class YouTubeClient(
             clientId = "21",
             userAgent = "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14; en_US; Pixel 8 Build/UQ1A.240205.004) gzip",
             apiBaseUrl = API_MUSIC,
-            origin = "https://music.youtube.com",
-            referer = "https://music.youtube.com/",
             osName = "Android",
             osVersion = "14",
             deviceMake = "Google",
             deviceModel = "Pixel 8",
             androidSdkVersion = 34,
-            supportsCookies = true,
+            supportsCookies = false,
         )
 
         val ANDROID_VR_1_65_10 = YouTubeClient(

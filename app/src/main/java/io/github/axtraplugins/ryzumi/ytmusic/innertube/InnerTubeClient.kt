@@ -8,6 +8,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -140,12 +141,13 @@ class InnerTubeClient(
                 val raw = response.body?.string()?.removePrefix(")]}'") ?: return@use null
                 val root = JSONArray(raw)
                 // sw.js_data format: [0][2][0][0][13] holds the visitorData string
-                val vd = root.optJSONArray(0)
+                val rawVd = root.optJSONArray(0)
                     ?.optJSONArray(2)
                     ?.optJSONArray(0)
                     ?.optJSONArray(0)
                     ?.optString(13)
                     ?.takeIf { it.isNotBlank() }
+                val vd = rawVd?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
                 if (vd != null) cachedAnonymousVisitorData = vd
                 vd
             }
@@ -281,6 +283,9 @@ class InnerTubeClient(
                 ?.let { vd ->
                     if (!isAnonymousStreamClient && client == YouTubeClient.WEB_REMIX) {
                         cachedCatalogVisitorData = vd
+                        if (activeCookie.isNullOrBlank()) {
+                            cachedAnonymousVisitorData = vd
+                        }
                     }
                 }
             return json

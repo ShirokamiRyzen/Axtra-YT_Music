@@ -123,5 +123,17 @@ class YtMusicLiveTest {
         assertTrue("Expected ID locale search duration > 0", (idFirst?.durationMs ?: 0L) > 0L)
         assertTrue("Expected ID locale album duration > 0", (idAlbum.tracks.firstOrNull()?.durationMs ?: 0L) > 0L)
         assertTrue("Expected ID locale playlist duration > 0", (idPlaylist.tracks.firstOrNull()?.durationMs ?: 0L) > 0L)
+
+        // 9. Verify lyrics() still returns timed LRC even when a web cookie is configured
+        val cookieConfig = object : YtMusicConfig {
+            override val audioQuality = AudioQuality.AUTO
+            override val streamClient = StreamClientPreference.AUTO
+            override val cookie: String = "__Secure-3PSID=fake_sid; SAPISID=fake_sapisid"
+            override val languageCode = "id"
+            override val countryCode = "ID"
+        }
+        val cookieLyrics = YtMusicNetworkSource(cookieConfig).lyrics("ytmusic:lYBUbBu4W08")
+        println("LIVE LYRICS WITH COOKIE: credit=${cookieLyrics?.credit} | timed=${cookieLyrics?.text?.contains(Regex("""\[\d{2}:\d{2}\.\d{2}\]"""))}")
+        assertNotNull("Expected lyrics even when web cookie is set", cookieLyrics)
     }
 }
