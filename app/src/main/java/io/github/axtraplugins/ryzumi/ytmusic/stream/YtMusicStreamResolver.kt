@@ -1,6 +1,7 @@
 package io.github.axtraplugins.ryzumi.ytmusic.stream
 
 import frb.axtra.network.NetStream
+import frb.axtra.network.NetVideo
 import io.github.axtraplugins.ryzumi.ytmusic.config.AudioQuality
 import io.github.axtraplugins.ryzumi.ytmusic.config.StreamClientPreference
 import io.github.axtraplugins.ryzumi.ytmusic.config.YtMusicConfig
@@ -33,6 +34,17 @@ class YtMusicStreamResolver(
         val url: String,
         val mimeType: String,
         val fullMimeType: String,
+        val bitrate: Int,
+        val contentLength: Long,
+        val approxDurationMs: Long?,
+    )
+
+    internal data class VideoFormatCandidate(
+        val itag: Int,
+        val url: String,
+        val mimeType: String,
+        val fullMimeType: String,
+        val height: Int,
         val bitrate: Int,
         val contentLength: Long,
         val approxDurationMs: Long?,
@@ -257,6 +269,166 @@ class YtMusicStreamResolver(
         return formatDurationMs < (expectedDurationMs * 0.5).toLong()
     }
 
+    /**
+     * Resolves a video-only (preferred) or HLS music video stream for `NetVideo`,
+     * capped at `maxHeight` pixels (when > 0).
+     */
+    fun resolveVideo(
+        videoId: String,
+        maxHeight: Int,
+        fallbackTitle: String,
+        fallbackDurationMs: Long,
+        fallbackThumb: String?,
+    ): NetVideo? {
+        client.ensureVisitorData()
+
+        val startedAt = System.currentTimeMillis()
+        val orderedClients = buildClientOrder(config.streamClient)
+
+        for (ytClient in orderedClients) {
+            if (System.currentTimeMillis() - startedAt > MAX_VIDEO_RESOLVE_BUDGET_MS) break
+
+            val response = try {
+                client.player(videoId = videoId, client = ytClient)
+            } catch (_: IOException) {
+                continue
+            }
+
+            val status = response.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+            if (status != "OK") continue
+
+            val details = response.optJSONObject("videoDetails")
+            val title = details?.optString("title")?.takeIf { it.isNotBlank() } ?: fallbackTitle
+            val durationMs = details?.optString("lengthSeconds")
+                ?.toLongOrNull()
+                ?.takeIf { it > 0 }
+                ?.times(1000L)
+                ?: fallbackDurationMs
+
+            val streamingData = response.optJSONObject("streamingData") ?: continue
+            val apiExpireSec = streamingData.optString("expiresInSeconds").toLongOrNull()
+                ?: streamingData.optLong("expiresInSeconds", -1L).takeIf { it > 0 }
+
+            val candidates = extractVideoCandidates(streamingData, maxHeight)
+            for (candidate in candidates.take(MAX_FORMATS_TO_PROBE)) {
+                if (System.currentTimeMillis() - startedAt > MAX_VIDEO_RESOLVE_BUDGET_MS) break
+
+                val plainStatus = client.probePlainRange(candidate.url, candidate.contentLength)
+                val acceptedHeaders: Map<String, String>? = when {
+                    plainStatus in 200..299 -> emptyMap()
+                    else -> {
+                        val uaHeaders = mapOf("User-Agent" to ytClient.userAgent)
+                        if (client.probeRange(candidate.url, candidate.contentLength, uaHeaders) in 200..299) {
+                            uaHeaders
+                        } else {
+                            null
+                        }
+                    }
+                }
+                if (acceptedHeaders != null) {
+                    val expiresInSec = resolveExpireSeconds(apiExpireSec, candidate.url)
+                    val stream = NetStream(
+                        uri = candidate.url,
+                        mimeType = candidate.mimeType,
+                        bitrate = candidate.bitrate,
+                        contentLength = candidate.contentLength,
+                        expiresInSec = expiresInSec,
+                        headers = acceptedHeaders,
+                        format = NetStream.Format.FILE,
+                    )
+                    return NetVideo(
+                        stream = stream,
+                        title = title,
+                        durationMs = durationMs,
+                        thumbnail = fallbackThumb,
+                        height = candidate.height,
+                    )
+                }
+            }
+
+            // Fallback to HLS manifest if direct video-only adaptiveFormats are unavailable
+            val hlsUrl = streamingData.optString("hlsManifestUrl").takeIf { it.startsWith("https://") }
+            if (hlsUrl != null && System.currentTimeMillis() - startedAt <= MAX_VIDEO_RESOLVE_BUDGET_MS) {
+                val hlsHeaders: Map<String, String>? = when {
+                    client.probeHlsManifest(hlsUrl) -> emptyMap()
+                    else -> {
+                        val uaHeaders = mapOf("User-Agent" to ytClient.userAgent)
+                        if (client.probeHlsManifest(hlsUrl, uaHeaders)) uaHeaders else null
+                    }
+                }
+                if (hlsHeaders != null) {
+                    val expiresInSec = resolveExpireSeconds(apiExpireSec, hlsUrl)
+                    val stream = NetStream(
+                        uri = hlsUrl,
+                        mimeType = "application/vnd.apple.mpegurl",
+                        bitrate = 0,
+                        contentLength = -1L,
+                        expiresInSec = expiresInSec,
+                        headers = hlsHeaders,
+                        format = NetStream.Format.HLS,
+                    )
+                    return NetVideo(
+                        stream = stream,
+                        title = title,
+                        durationMs = durationMs,
+                        thumbnail = fallbackThumb,
+                        height = maxHeight.coerceAtLeast(0),
+                    )
+                }
+            }
+        }
+        return null
+    }
+
+    internal fun extractVideoCandidates(
+        streamingData: JSONObject,
+        maxHeight: Int,
+    ): List<VideoFormatCandidate> {
+        val adaptive = streamingData.optJSONArray("adaptiveFormats") ?: return emptyList()
+        val formats = mutableListOf<VideoFormatCandidate>()
+        for (i in 0 until adaptive.length()) {
+            val obj = adaptive.optJSONObject(i) ?: continue
+            val rawUrl = obj.optString("url").takeIf { it.startsWith("https://") } ?: continue
+            val fullMime = obj.optString("mimeType")
+            if (!fullMime.startsWith("video/", ignoreCase = true)) continue
+            val height = obj.optInt("height", 0)
+            if (height <= 0) continue
+
+            val baseMime = fullMime.substringBefore(';').trim().lowercase()
+            val bitrate = obj.optInt("averageBitrate").takeIf { it > 0 } ?: obj.optInt("bitrate", 0)
+            val contentLength = obj.optString("contentLength").toLongOrNull()
+                ?: obj.optLong("contentLength", -1L)
+            val approxDurationMs = obj.optString("approxDurationMs").toLongOrNull()
+                ?: obj.optLong("approxDurationMs", -1L).takeIf { it > 0 }
+            val itag = obj.optInt("itag", 0)
+
+            formats += VideoFormatCandidate(
+                itag = itag,
+                url = rawUrl,
+                mimeType = baseMime,
+                fullMimeType = fullMime,
+                height = height,
+                bitrate = bitrate,
+                contentLength = contentLength,
+                approxDurationMs = approxDurationMs,
+            )
+        }
+        if (formats.isEmpty()) return emptyList()
+
+        val cap = if (maxHeight > 0) maxHeight else 720
+        val withinCap = formats.filter { it.height <= cap }
+        val pool = withinCap.ifEmpty { formats }
+
+        // Prefer H.264/MP4 (universal Android HW decode), highest height within cap, then bitrate
+        return pool.sortedWith(
+            compareByDescending<VideoFormatCandidate> { it.height <= cap }
+                .thenByDescending { if (withinCap.isNotEmpty()) it.height else -it.height }
+                .thenByDescending { it.mimeType == "video/mp4" && it.fullMimeType.contains("avc1", ignoreCase = true) }
+                .thenByDescending { it.mimeType == "video/mp4" }
+                .thenByDescending { it.bitrate },
+        )
+    }
+
     private fun getCached(key: String): NetStream? {
         val entry = streamCache[key] ?: return null
         val remainingSec = (entry.expiresAtMs - System.currentTimeMillis()) / 1000L
@@ -297,6 +469,7 @@ class YtMusicStreamResolver(
 
     companion object {
         private const val MAX_RESOLVE_BUDGET_MS = 11_500L
+        private const val MAX_VIDEO_RESOLVE_BUDGET_MS = 22_000L
         private const val MAX_FORMATS_TO_PROBE = 3
         private const val MAX_CACHE_ENTRIES = 128
         private const val EXPIRY_SAFETY_SEC = 60L

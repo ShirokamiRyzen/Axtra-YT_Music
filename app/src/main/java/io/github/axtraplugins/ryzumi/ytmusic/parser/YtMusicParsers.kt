@@ -34,6 +34,13 @@ object YtMusicParsers {
         val continuation: String?,
     )
 
+    data class OfficialVideoRef(
+        val videoId: String,
+        val title: String,
+        val durationMs: Long,
+        val thumbnail: String?,
+    )
+
     fun parseSearch(root: JSONObject, kind: NetKind): List<NetResult> {
         val out = mutableListOf<NetResult>()
         val tabs = root.optJSONObject("contents")
@@ -482,6 +489,66 @@ object YtMusicParsers {
             )
         }
         return null
+    }
+
+    fun parseOfficialMusicVideo(root: JSONObject, seedVideoId: String): OfficialVideoRef? {
+        val tabs = root.optJSONObject("contents")
+            ?.optJSONObject("singleColumnMusicWatchNextResultsRenderer")
+            ?.optJSONObject("tabbedRenderer")
+            ?.optJSONObject("watchNextTabbedResultsRenderer")
+            ?.optJSONArray("tabs") ?: return null
+        val panel = tabs.optJSONObject(0)
+            ?.optJSONObject("tabRenderer")
+            ?.optJSONObject("content")
+            ?.optJSONObject("musicQueueRenderer")
+            ?.optJSONObject("content")
+            ?.optJSONObject("playlistPanelRenderer") ?: return null
+        val contents = panel.optJSONArray("contents") ?: return null
+
+        for (i in 0 until contents.length()) {
+            val item = contents.optJSONObject(i) ?: continue
+            val direct = item.optJSONObject("playlistPanelVideoRenderer")
+            if (direct != null) {
+                val vid = direct.optString("videoId")
+                if (vid == seedVideoId && extractMusicVideoType(direct) == MUSIC_VIDEO_TYPE_OMV) {
+                    return toOfficialVideoRef(direct, vid)
+                }
+                continue
+            }
+            val wrapper = item.optJSONObject("playlistPanelVideoWrapperRenderer") ?: continue
+            val primary = wrapper.optJSONObject("primaryRenderer")
+                ?.optJSONObject("playlistPanelVideoRenderer")
+            val counterparts = buildList {
+                val arr = wrapper.optJSONArray("counterpart") ?: return@buildList
+                for (j in 0 until arr.length()) {
+                    arr.optJSONObject(j)
+                        ?.optJSONObject("counterpartRenderer")
+                        ?.optJSONObject("playlistPanelVideoRenderer")
+                        ?.let { add(it) }
+                }
+            }
+            val allRenderers = listOfNotNull(primary) + counterparts
+            if (allRenderers.none { it.optString("videoId") == seedVideoId }) continue
+            val omv = allRenderers.firstOrNull { extractMusicVideoType(it) == MUSIC_VIDEO_TYPE_OMV }
+                ?: return null
+            val omvId = omv.optString("videoId").takeIf { it.isNotBlank() } ?: return null
+            return toOfficialVideoRef(omv, omvId)
+        }
+        return null
+    }
+
+    private fun toOfficialVideoRef(renderer: JSONObject, videoId: String): OfficialVideoRef {
+        val title = extractRunsText(renderer.optJSONObject("title")) ?: videoId
+        val durationMs = extractRunsText(renderer.optJSONObject("lengthText"))
+            ?.let(::parseDurationMs) ?: 0L
+        val thumb = extractBestThumbnail(renderer.optJSONObject("thumbnail"))
+            ?: defaultVideoThumb(videoId)
+        return OfficialVideoRef(
+            videoId = videoId,
+            title = title,
+            durationMs = durationMs,
+            thumbnail = thumb,
+        )
     }
 
     fun parseLyricsBrowseId(nextRoot: JSONObject): String? {
@@ -1125,6 +1192,7 @@ object YtMusicParsers {
         "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
     private const val MUSIC_VIDEO_TYPE_ATV = "MUSIC_VIDEO_TYPE_ATV"
+    private const val MUSIC_VIDEO_TYPE_OMV = "MUSIC_VIDEO_TYPE_OMV"
     private val YEAR_REGEX = Regex("""^\d{4}$""")
     private val SMALL_LH3_SIZE_REGEX = Regex("""=w\d{2,3}-h\d{2,3}-""")
     private val TYPE_LABELS = setOf(

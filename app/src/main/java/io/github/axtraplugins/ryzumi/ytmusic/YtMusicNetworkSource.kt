@@ -9,6 +9,7 @@ import frb.axtra.network.NetResult
 import frb.axtra.network.NetStream
 import frb.axtra.network.NetTrack
 import frb.axtra.network.NetUris
+import frb.axtra.network.NetVideo
 import frb.axtra.network.NetworkSource
 import io.github.axtraplugins.ryzumi.ytmusic.config.YtMusicConfig
 import io.github.axtraplugins.ryzumi.ytmusic.innertube.InnerTubeClient
@@ -168,6 +169,27 @@ class YtMusicNetworkSource(
         val lyricsBrowseId = YtMusicParsers.parseLyricsBrowseId(nextResponse) ?: return@withContext null
         val lyricsResponse = runCatching { client.browse(browseId = lyricsBrowseId) }.getOrNull() ?: return@withContext null
         YtMusicParsers.parseLyrics(lyricsResponse)
+    }
+
+    override suspend fun video(uri: String, maxHeight: Int): NetVideo? = withContext(Dispatchers.IO) {
+        val videoId = requireVideoId(uri)
+        val nextResponse = runCatching { client.next(videoId = videoId) }.getOrNull() ?: return@withContext null
+        val omv = YtMusicParsers.parseOfficialMusicVideo(nextResponse, seedVideoId = videoId)
+            ?: return@withContext null
+        streamResolver.resolveVideo(
+            videoId = omv.videoId,
+            maxHeight = maxHeight,
+            fallbackTitle = omv.title,
+            fallbackDurationMs = omv.durationMs,
+            fallbackThumb = omv.thumbnail,
+        )
+    }
+
+    override suspend fun exportSettings(): String? = config.exportNonAuthSettingsJson()
+
+    override suspend fun importSettings(settings: String) {
+        config.importNonAuthSettingsJson(settings)
+        clearCaches()
     }
 
     override suspend fun feed(): List<NetTrack> = withContext(Dispatchers.IO) {

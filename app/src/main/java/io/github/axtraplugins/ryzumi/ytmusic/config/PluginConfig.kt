@@ -2,6 +2,7 @@ package io.github.axtraplugins.ryzumi.ytmusic.config
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONObject
 import java.util.Locale
 
 enum class AudioQuality {
@@ -23,6 +24,9 @@ interface YtMusicConfig {
     val cookie: String?
     val languageCode: String
     val countryCode: String
+
+    fun exportNonAuthSettingsJson(): String? = null
+    fun importNonAuthSettingsJson(json: String) = Unit
 }
 
 class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
@@ -73,6 +77,32 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
             if (cleaned == null) prefs.edit().remove(KEY_COUNTRY).apply()
             else prefs.edit().putString(KEY_COUNTRY, cleaned).apply()
         }
+
+    override fun exportNonAuthSettingsJson(): String {
+        val obj = JSONObject().apply {
+            put(KEY_QUALITY, audioQuality.name)
+            put(KEY_STREAM_CLIENT, streamClient.name)
+            prefs.getString(KEY_LANG, null)?.takeIf { it.isNotBlank() }?.let { put(KEY_LANG, it) }
+            prefs.getString(KEY_COUNTRY, null)?.takeIf { it.isNotBlank() }?.let { put(KEY_COUNTRY, it) }
+        }
+        return obj.toString()
+    }
+
+    override fun importNonAuthSettingsJson(json: String) {
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return
+        obj.optString(KEY_QUALITY).takeIf { it.isNotBlank() }?.let { name ->
+            runCatching { AudioQuality.valueOf(name) }.getOrNull()?.let { audioQuality = it }
+        }
+        obj.optString(KEY_STREAM_CLIENT).takeIf { it.isNotBlank() }?.let { name ->
+            runCatching { StreamClientPreference.valueOf(name) }.getOrNull()?.let { streamClient = it }
+        }
+        if (obj.has(KEY_LANG)) {
+            languageCode = obj.optString(KEY_LANG, "")
+        }
+        if (obj.has(KEY_COUNTRY)) {
+            countryCode = obj.optString(KEY_COUNTRY, "")
+        }
+    }
 
     companion object {
         private const val PREFS_NAME = "ytmusic_plugin_prefs"

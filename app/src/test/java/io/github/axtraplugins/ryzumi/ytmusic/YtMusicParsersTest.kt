@@ -484,4 +484,92 @@ class YtMusicParsersTest {
         assertEquals(2004, album.tracks[0].year)
         assertEquals("MPREb_senyawa", album.tracks[0].albumId)
     }
+
+    @Test
+    fun parseOfficialMusicVideoAndVideoFormatSelectionWork() {
+        val nextJson = JSONObject(
+            """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [{
+                        "tabRenderer": {
+                          "content": {
+                            "musicQueueRenderer": {
+                              "content": {
+                                "playlistPanelRenderer": {
+                                  "contents": [
+                                    {
+                                      "playlistPanelVideoWrapperRenderer": {
+                                        "primaryRenderer": {
+                                          "playlistPanelVideoRenderer": {
+                                            "videoId": "atvSongId01",
+                                            "title": { "runs": [{ "text": "Song Audio" }] },
+                                            "lengthText": { "runs": [{ "text": "3:33" }] },
+                                            "navigationEndpoint": {
+                                              "watchEndpoint": {
+                                                "videoId": "atvSongId01",
+                                                "watchEndpointMusicSupportedConfigs": {
+                                                  "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "counterpart": [{
+                                          "counterpartRenderer": {
+                                            "playlistPanelVideoRenderer": {
+                                              "videoId": "omvVideoId1",
+                                              "title": { "runs": [{ "text": "Song Official MV" }] },
+                                              "lengthText": { "runs": [{ "text": "3:45" }] },
+                                              "navigationEndpoint": {
+                                                "watchEndpoint": {
+                                                  "videoId": "omvVideoId1",
+                                                  "watchEndpointMusicSupportedConfigs": {
+                                                    "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }]
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val omv = YtMusicParsers.parseOfficialMusicVideo(nextJson, "atvSongId01")
+        assertNotNull(omv)
+        assertEquals("omvVideoId1", omv!!.videoId)
+        assertEquals("Song Official MV", omv.title)
+        assertEquals(225_000L, omv.durationMs)
+        assertNull(YtMusicParsers.parseOfficialMusicVideo(nextJson, "unknownId99"))
+
+        val resolver = YtMusicStreamResolver(InnerTubeClient(testConfig), testConfig)
+        val streamingData = JSONObject().put(
+            "adaptiveFormats",
+            JSONArray()
+                .put(JSONObject().put("itag", 137).put("mimeType", "video/mp4; codecs=\"avc1.640028\"").put("url", "https://example.com/1080p").put("height", 1080).put("bitrate", 3000000))
+                .put(JSONObject().put("itag", 247).put("mimeType", "video/webm; codecs=\"vp9\"").put("url", "https://example.com/720p-vp9").put("height", 720).put("bitrate", 1500000))
+                .put(JSONObject().put("itag", 136).put("mimeType", "video/mp4; codecs=\"avc1.4d401f\"").put("url", "https://example.com/720p-h264").put("height", 720).put("bitrate", 1400000))
+                .put(JSONObject().put("itag", 140).put("mimeType", "audio/mp4").put("url", "https://example.com/audio").put("bitrate", 128000)),
+        )
+        val candidates = resolver.extractVideoCandidates(streamingData, maxHeight = 720)
+        assertEquals(2, candidates.size)
+        assertEquals("https://example.com/720p-h264", candidates[0].url)
+        assertEquals(720, candidates[0].height)
+    }
 }
