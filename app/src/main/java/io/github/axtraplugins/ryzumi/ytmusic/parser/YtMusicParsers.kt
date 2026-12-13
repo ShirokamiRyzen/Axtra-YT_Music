@@ -271,14 +271,22 @@ object YtMusicParsers {
             extractBestThumbnail(it.optJSONObject("thumbnail"))
                 ?: extractBestThumbnail(it.optJSONObject("foregroundThumbnail"))
         }
+        var description = header?.let { extractRunsText(it.optJSONObject("description")) }
 
         val songs = mutableListOf<NetTrack>()
         var allSongsId: String? = null
         val albums = mutableListOf<NetResult.Album>()
+        val related = mutableListOf<NetResult.Artist>()
 
         val sections = findMainSections(root)
         for (i in 0 until sections.length()) {
             val section = sections.optJSONObject(i) ?: continue
+
+            if (description.isNullOrBlank()) {
+                section.optJSONObject("musicDescriptionShelfRenderer")?.let { descShelf ->
+                    description = extractRunsText(descShelf.optJSONObject("description"))
+                }
+            }
 
             section.optJSONObject("musicShelfRenderer")?.let { shelf ->
                 val contents = shelf.optJSONArray("contents")
@@ -330,9 +338,29 @@ object YtMusicParsers {
                             caption = caption,
                             thumbnail = albumThumb,
                         )
+                    } else if (
+                        browseId != artistId &&
+                        (pageType == "MUSIC_PAGE_TYPE_ARTIST" || browseId.startsWith("UC"))
+                    ) {
+                        val relatedName = extractRunsText(twoRow.optJSONObject("title")) ?: continue
+                        val caption = extractRunsText(twoRow.optJSONObject("subtitle"))
+                        val relatedThumb = extractBestThumbnail(twoRow.optJSONObject("thumbnailRenderer"))
+                        related += NetResult.Artist(
+                            id = browseId,
+                            name = relatedName,
+                            caption = caption,
+                            thumbnail = relatedThumb,
+                        )
                     }
                 }
             }
+        }
+
+        if (description.isNullOrBlank()) {
+            description = root.optJSONObject("microformat")
+                ?.optJSONObject("microformatDataRenderer")
+                ?.optString("description")
+                ?.takeIf { it.isNotBlank() }
         }
 
         return NetArtist(
@@ -342,7 +370,18 @@ object YtMusicParsers {
             songs = songs,
             allSongs = allSongsId,
             albums = albums.distinctBy { it.id },
+            description = cleanArtistDescription(description),
+            related = related.distinctBy { it.id }.take(30),
         )
+    }
+
+    internal fun cleanArtistDescription(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val normalized = trimmed
+            .replace(Regex("[ \\t]+"), " ")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+        return normalized.take(2_000).takeIf { it.isNotBlank() }
     }
 
     fun parseNextSimilar(root: JSONObject, seedVideoId: String): List<NetTrack> {

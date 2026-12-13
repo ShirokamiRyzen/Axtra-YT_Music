@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 class YtMusicNetworkSource(
     private val config: YtMusicConfig,
@@ -174,6 +175,48 @@ class YtMusicNetworkSource(
         val videoId = requireVideoId(uri)
         val response = client.next(videoId = videoId, playlistId = "RDAMVM$videoId")
         YtMusicParsers.parseNextSimilar(response, seedVideoId = videoId)
+    }
+
+    override suspend fun find(song: NetTrack): List<NetTrack> = withContext(Dispatchers.IO) {
+        val candidates = mutableListOf<NetTrack>()
+
+        // 1. If the other source provided an ISRC, search YT Music directly by ISRC first.
+        val isrc = song.isrc?.trim()?.takeIf { it.isNotBlank() }
+        if (isrc != null) {
+            val isrcTracks = runCatching {
+                val resp = client.search(isrc, SearchParams.SONGS)
+                YtMusicParsers.parseSearch(resp, NetKind.SONGS)
+                    .mapNotNull { (it as? NetResult.Song)?.track }
+            }.getOrDefault(emptyList())
+
+            if (isrcTracks.isNotEmpty()) {
+                val ranked = rankFindCandidates(song, isrcTracks)
+                if (ranked.isNotEmpty() && scoreFindCandidate(song, ranked.first()) >= 40) {
+                    return@withContext ranked.take(MAX_FIND_RESULTS)
+                }
+                candidates.addAll(isrcTracks)
+            }
+        }
+
+        // 2. Fallback / complement with title + artist search in Songs tab.
+        val query = buildString {
+            append(song.title.trim())
+            val artist = song.artist?.trim().orEmpty()
+            if (artist.isNotEmpty()) {
+                if (isNotEmpty()) append(' ')
+                append(artist)
+            }
+        }.trim()
+        if (query.isNotEmpty()) {
+            val textTracks = runCatching {
+                val resp = client.search(query, SearchParams.SONGS)
+                YtMusicParsers.parseSearch(resp, NetKind.SONGS)
+                    .mapNotNull { (it as? NetResult.Song)?.track }
+            }.getOrDefault(emptyList())
+            candidates.addAll(textTracks)
+        }
+
+        rankFindCandidates(song, candidates).take(MAX_FIND_RESULTS)
     }
 
     override suspend fun stream(uri: String): NetStream = withContext(Dispatchers.IO) {
@@ -395,5 +438,83 @@ class YtMusicNetworkSource(
         private const val MAX_OMV_CACHE_ENTRIES = 256
         private const val TOP_SONGS_BEFORE_VIDEOS = 5
         private const val MAX_MERGED_VIDEOS = 8
+        private const val MAX_FIND_RESULTS = 5
+
+        private val PAREN_REGEX = Regex("\\s*[(\\[][^)\\]]*[)\\]]")
+        private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}\\s]+")
+        private val SPACE_REGEX = Regex("\\s+")
+
+        internal fun rankFindCandidates(target: NetTrack, candidates: List<NetTrack>): List<NetTrack> {
+            val unique = candidates.distinctBy { it.uri }
+            if (unique.size <= 1) return unique
+            return unique
+                .mapIndexed { idx, track -> Triple(track, scoreFindCandidate(target, track), idx) }
+                .sortedWith(compareByDescending<Triple<NetTrack, Int, Int>> { it.second }.thenBy { it.third })
+                .map { it.first }
+        }
+
+        internal fun scoreFindCandidate(target: NetTrack, candidate: NetTrack): Int {
+            var score = 0
+
+            val targetTitle = normalizeForMatch(target.title)
+            val candTitle = normalizeForMatch(candidate.title)
+            val targetBase = normalizeForMatch(target.title.replace(PAREN_REGEX, " "))
+            val candBase = normalizeForMatch(candidate.title.replace(PAREN_REGEX, " "))
+            if (targetTitle.isNotEmpty() && candTitle.isNotEmpty()) {
+                score += when {
+                    targetTitle == candTitle -> 50
+                    targetBase.isNotEmpty() && targetBase == candBase -> 40
+                    candTitle.contains(targetTitle) || targetTitle.contains(candTitle) -> 30
+                    tokenOverlap(targetBase.ifEmpty { targetTitle }, candBase.ifEmpty { candTitle }) >= 0.5 -> 15
+                    else -> -15
+                }
+            }
+
+            val targetArtist = normalizeForMatch(target.artist.orEmpty())
+            val candArtist = normalizeForMatch(candidate.artist.orEmpty())
+            if (targetArtist.isNotEmpty() && candArtist.isNotEmpty()) {
+                score += when {
+                    targetArtist == candArtist -> 35
+                    candArtist.contains(targetArtist) || targetArtist.contains(candArtist) -> 30
+                    tokenOverlap(targetArtist, candArtist) >= 0.5 -> 20
+                    else -> -10
+                }
+            }
+
+            if (target.durationMs > 0L && candidate.durationMs > 0L) {
+                val diff = abs(target.durationMs - candidate.durationMs)
+                score += when {
+                    diff <= 3_000L -> 40
+                    diff <= 8_000L -> 25
+                    diff <= 15_000L -> 10
+                    diff > 30_000L -> -25
+                    else -> 0
+                }
+            }
+
+            val targetAlbum = normalizeForMatch(target.album.orEmpty())
+            val candAlbum = normalizeForMatch(candidate.album.orEmpty())
+            if (targetAlbum.isNotEmpty() && candAlbum.isNotEmpty() &&
+                (targetAlbum == candAlbum || candAlbum.contains(targetAlbum) || targetAlbum.contains(candAlbum))
+            ) {
+                score += 10
+            }
+
+            return score
+        }
+
+        private fun normalizeForMatch(value: String): String =
+            value.lowercase()
+                .replace(NON_ALNUM_REGEX, " ")
+                .replace(SPACE_REGEX, " ")
+                .trim()
+
+        private fun tokenOverlap(a: String, b: String): Double {
+            val ta = a.split(' ').filter { it.length > 1 }.toSet()
+            val tb = b.split(' ').filter { it.length > 1 }.toSet()
+            if (ta.isEmpty() || tb.isEmpty()) return 0.0
+            val common = ta.intersect(tb).size
+            return common.toDouble() / minOf(ta.size, tb.size).toDouble()
+        }
     }
 }

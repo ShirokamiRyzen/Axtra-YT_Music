@@ -3,6 +3,8 @@ package io.github.axtraplugins.ryzumi.ytmusic
 import frb.axtra.network.NetKind
 import frb.axtra.network.NetLink
 import frb.axtra.network.NetResult
+import frb.axtra.network.NetTrack
+import frb.axtra.network.NetUnavailable
 import io.github.axtraplugins.ryzumi.ytmusic.config.AudioQuality
 import io.github.axtraplugins.ryzumi.ytmusic.config.StreamClientPreference
 import io.github.axtraplugins.ryzumi.ytmusic.config.YtMusicConfig
@@ -624,5 +626,176 @@ class YtMusicParsersTest {
         // Must reject different song by same artist (e.g. Nod-Krai must NOT match Cure For Me)
         assertNull(YtMusicParsers.parseOfficialMusicVideoFromSearch(videoSearchJson, "Nod-Krai", "RADWIMPS", "UCradwimps"))
         assertNull(YtMusicParsers.parseOfficialMusicVideoFromSearch(videoSearchJson, "Song", "Someone Else", "UCother"))
+    }
+
+    @Test
+    fun parseArtistPageExtractsDescriptionAndRelatedArtists() {
+        val artistJson = JSONObject(
+            """
+            {
+              "header": {
+                "musicImmersiveHeaderRenderer": {
+                  "title": { "runs": [{ "text": "YOASOBI" }] },
+                  "description": { "runs": [{ "text": "Japanese music duo composed of Ayase and ikura." }] }
+                }
+              },
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "musicCarouselShelfRenderer": {
+                              "contents": [
+                                {
+                                  "musicTwoRowItemRenderer": {
+                                    "title": { "runs": [{ "text": "YOASOBI" }] },
+                                    "subtitle": { "runs": [{ "text": "Self" }] },
+                                    "navigationEndpoint": {
+                                      "browseEndpoint": {
+                                        "browseId": "UCyoasobi",
+                                        "browseEndpointContextSupportedConfigs": {
+                                          "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "musicTwoRowItemRenderer": {
+                                    "title": { "runs": [{ "text": "Yorushika" }] },
+                                    "subtitle": { "runs": [{ "text": "5.2M monthly audience" }] },
+                                    "thumbnailRenderer": {
+                                      "musicThumbnailRenderer": {
+                                        "thumbnail": {
+                                          "thumbnails": [{ "url": "https://lh3.googleusercontent.com/yorushika=w120-h120-l90-rj", "width": 120, "height": 120 }]
+                                        }
+                                      }
+                                    },
+                                    "navigationEndpoint": {
+                                      "browseEndpoint": {
+                                        "browseId": "UCyorushika",
+                                        "browseEndpointContextSupportedConfigs": {
+                                          "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                {
+                                  "musicTwoRowItemRenderer": {
+                                    "title": { "runs": [{ "text": "THE BOOK" }] },
+                                    "subtitle": { "runs": [{ "text": "2021" }] },
+                                    "navigationEndpoint": {
+                                      "browseEndpoint": {
+                                        "browseId": "MPREb_book",
+                                        "browseEndpointContextSupportedConfigs": {
+                                          "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val artist = YtMusicParsers.parseArtistPage(artistJson, "UCyoasobi")
+        assertEquals("YOASOBI", artist.name)
+        assertEquals("Japanese music duo composed of Ayase and ikura.", artist.description)
+        assertEquals(1, artist.albums.size)
+        assertEquals("MPREb_book", artist.albums[0].id)
+        assertEquals(1, artist.related.size)
+        assertEquals("UCyorushika", artist.related[0].id)
+        assertEquals("Yorushika", artist.related[0].name)
+        assertEquals("5.2M monthly audience", artist.related[0].caption)
+        assertEquals("https://lh3.googleusercontent.com/yorushika=w544-h544-l90-rj", artist.related[0].thumbnail)
+    }
+
+    @Test
+    fun playabilityFailureMapsToNetUnavailableReason() {
+        assertEquals(
+            NetUnavailable.Reason.REGION,
+            YtMusicStreamResolver.classifyPlayabilityFailure(
+                "UNPLAYABLE",
+                "The uploader has not made this video available in your country",
+            ),
+        )
+        assertEquals(
+            NetUnavailable.Reason.PLAN,
+            YtMusicStreamResolver.classifyPlayabilityFailure(
+                "UNPLAYABLE",
+                "This video is available to Music Premium members only",
+            ),
+        )
+        assertEquals(
+            NetUnavailable.Reason.REMOVED,
+            YtMusicStreamResolver.classifyPlayabilityFailure(
+                "ERROR",
+                "This video is unavailable",
+            ),
+        )
+        assertEquals(
+            NetUnavailable.Reason.SIGN_IN,
+            YtMusicStreamResolver.classifyPlayabilityFailure(
+                "LOGIN_REQUIRED",
+                "Sign in to confirm your age",
+            ),
+        )
+        assertEquals(
+            NetUnavailable.Reason.BUSY,
+            YtMusicStreamResolver.classifyPlayabilityFailure(
+                "ERROR",
+                "Too many requests, please try again later",
+            ),
+        )
+
+        val best = YtMusicStreamResolver.selectBestUnavailable(
+            listOf(
+                NetUnavailable.Reason.SIGN_IN to "Sign in",
+                NetUnavailable.Reason.REGION to "Not available in your country",
+            ),
+        )
+        assertEquals(NetUnavailable.Reason.REGION, best?.first)
+    }
+
+    @Test
+    fun findRankingPrefersExactTitleArtistAndDuration() {
+        val target = NetTrack(
+            uri = "other:track1",
+            title = "Idol",
+            artist = "YOASOBI",
+            durationMs = 213_000L,
+            thumbnail = null,
+            album = "THE BOOK 3",
+            isrc = "JPU902301234",
+        )
+        val slowRemix = NetTrack(
+            uri = "ytmusic:remix001",
+            title = "Idol (Slowed + Reverb)",
+            artist = "Nightcore Channel",
+            durationMs = 260_000L,
+            thumbnail = null,
+        )
+        val exactMatch = NetTrack(
+            uri = "ytmusic:exact001",
+            title = "Idol",
+            artist = "YOASOBI",
+            durationMs = 214_000L,
+            thumbnail = null,
+            album = "THE BOOK 3",
+        )
+        val ranked = YtMusicNetworkSource.rankFindCandidates(target, listOf(slowRemix, exactMatch))
+        assertEquals("ytmusic:exact001", ranked.first().uri)
     }
 }

@@ -29,6 +29,7 @@
             </intent-filter>
             <meta-data android:name="frb.axtra.network.id" android:value="ytmusic" />
             <meta-data android:name="frb.axtra.network.scheme" android:value="ytmusic" />
+            <meta-data android:name="frb.axtra.network.audio" android:value="full" />
             <meta-data android:name="frb.axtra.network.kinds" android:value="SONGS,ARTISTS,ALBUMS,PLAYLISTS" />
             <meta-data android:name="frb.axtra.network.artwork" android:value="https://i.ytimg.com/vi/{id}/hqdefault.jpg" />
             <meta-data android:name="frb.axtra.network.web.song" android:value="https://music.youtube.com/watch?v={id}" />

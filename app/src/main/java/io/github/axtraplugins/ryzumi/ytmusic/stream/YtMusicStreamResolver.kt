@@ -1,6 +1,7 @@
 package io.github.axtraplugins.ryzumi.ytmusic.stream
 
 import frb.axtra.network.NetStream
+import frb.axtra.network.NetUnavailable
 import frb.axtra.network.NetVideo
 import io.github.axtraplugins.ryzumi.ytmusic.config.AudioQuality
 import io.github.axtraplugins.ryzumi.ytmusic.config.StreamClientPreference
@@ -77,6 +78,7 @@ class YtMusicStreamResolver(
         val clientsToTry = nonBlocked.ifEmpty { orderedClients }
 
         val errors = mutableListOf<String>()
+        val unavailableReasons = mutableListOf<Pair<NetUnavailable.Reason, String>>()
 
         for (ytClient in clientsToTry) {
             if (System.currentTimeMillis() - startedAt > MAX_RESOLVE_BUDGET_MS) {
@@ -90,6 +92,9 @@ class YtMusicStreamResolver(
                 if (e.message?.contains("HTTP 400") == true) {
                     client.resetAnonymousVisitorData()
                 }
+                if (e.message?.contains("HTTP 429") == true || e.message?.contains("Too Many Requests", ignoreCase = true) == true) {
+                    unavailableReasons += NetUnavailable.Reason.BUSY to "YouTube Music is temporarily rate-limiting requests"
+                }
                 markClientFailed(videoId, ytClient.key)
                 errors += "${ytClient.key}: ${e.message}"
                 continue
@@ -98,7 +103,10 @@ class YtMusicStreamResolver(
             val playability = response.optJSONObject("playabilityStatus")
             val status = playability?.optString("status").orEmpty()
             if (status != "OK") {
-                val reason = playability?.optString("reason").orEmpty().ifBlank { status.ifBlank { "unplayable" } }
+                val reason = extractPlayabilityReason(playability, status)
+                classifyPlayabilityFailure(status, reason)?.let { mapped ->
+                    unavailableReasons += mapped to reason
+                }
                 markClientFailed(videoId, ytClient.key)
                 errors += "${ytClient.key}: $reason"
                 continue
@@ -188,6 +196,10 @@ class YtMusicStreamResolver(
             } else {
                 "${ytClient.key}: stream probe rejected"
             }
+        }
+
+        selectBestUnavailable(unavailableReasons)?.let { (reason, message) ->
+            throw NetUnavailable(reason, message)
         }
 
         throw IOException(
@@ -495,6 +507,83 @@ class YtMusicStreamResolver(
             if (loudnessDb.isNaN()) return null
             val lufs = (-14.0 + loudnessDb).toFloat()
             return lufs.takeIf { it in -70f..0f }
+        }
+
+        internal fun extractPlayabilityReason(playability: JSONObject?, status: String): String {
+            val direct = playability?.optString("reason").orEmpty().trim()
+            if (direct.isNotEmpty()) return direct
+            val errRenderer = playability?.optJSONObject("errorScreen")
+                ?.optJSONObject("playerErrorMessageRenderer")
+            val subreason = errRenderer?.optJSONObject("subreason")?.let { obj ->
+                obj.optString("simpleText").takeIf { it.isNotBlank() }
+                    ?: obj.optJSONArray("runs")?.let { runs ->
+                        buildString {
+                            for (i in 0 until runs.length()) {
+                                append(runs.optJSONObject(i)?.optString("text").orEmpty())
+                            }
+                        }.trim().takeIf { it.isNotEmpty() }
+                    }
+            }
+            if (!subreason.isNullOrBlank()) return subreason
+            return status.ifBlank { "unplayable" }
+        }
+
+        internal fun classifyPlayabilityFailure(status: String, reason: String): NetUnavailable.Reason? {
+            val s = status.uppercase()
+            val r = reason.lowercase()
+            return when {
+                r.contains("not available in your country") ||
+                    r.contains("not made this video available in your country") ||
+                    r.contains("blocked it in your country") ||
+                    r.contains("blocked in your country") ||
+                    r.contains("not available in your region") ||
+                    r.contains("geo") -> NetUnavailable.Reason.REGION
+
+                r.contains("music premium") ||
+                    r.contains("members-only") ||
+                    r.contains("members only") ||
+                    r.contains("join this channel") ||
+                    r.contains("requires payment") ||
+                    r.contains("subscription") -> NetUnavailable.Reason.PLAN
+
+                r.contains("private video") ||
+                    r.contains("video is private") ||
+                    r.contains("has been removed") ||
+                    r.contains("video removed") ||
+                    r.contains("video is unavailable") ||
+                    r.contains("no longer available") ||
+                    r.contains("copyright claim") ||
+                    r.contains("terminated") -> NetUnavailable.Reason.REMOVED
+
+                r.contains("too many requests") ||
+                    r.contains("rate limit") ||
+                    r.contains("try again later") -> NetUnavailable.Reason.BUSY
+
+                s == "LOGIN_REQUIRED" ||
+                    s == "AGE_CHECK_REQUIRED" ||
+                    s == "CONTENT_CHECK_REQUIRED" ||
+                    r.contains("sign in") ||
+                    r.contains("age-restricted") ||
+                    r.contains("confirm your age") -> NetUnavailable.Reason.SIGN_IN
+
+                s == "ERROR" -> NetUnavailable.Reason.REMOVED
+                else -> null
+            }
+        }
+
+        internal fun selectBestUnavailable(
+            candidates: List<Pair<NetUnavailable.Reason, String>>,
+        ): Pair<NetUnavailable.Reason, String>? {
+            if (candidates.isEmpty()) return null
+            val priority = mapOf(
+                NetUnavailable.Reason.REGION to 0,
+                NetUnavailable.Reason.REMOVED to 1,
+                NetUnavailable.Reason.PLAN to 2,
+                NetUnavailable.Reason.SIGN_IN to 3,
+                NetUnavailable.Reason.BUSY to 4,
+                NetUnavailable.Reason.OTHER to 5,
+            )
+            return candidates.minByOrNull { priority[it.first] ?: 99 }
         }
 
         internal fun resolveExpireSeconds(apiExpireSec: Long?, url: String): Long {
