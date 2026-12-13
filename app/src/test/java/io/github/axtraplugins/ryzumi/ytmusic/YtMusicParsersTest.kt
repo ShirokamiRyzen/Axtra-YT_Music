@@ -571,5 +571,56 @@ class YtMusicParsersTest {
         assertEquals(2, candidates.size)
         assertEquals("https://example.com/720p-h264", candidates[0].url)
         assertEquals(720, candidates[0].height)
+
+        // Fallback OMV search: accepts artist's own OMV, ignores UGC or other artist
+        val videoSearchJson = JSONObject(
+            """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "musicShelfRenderer": {
+                              "contents": [
+                                {
+                                  "musicResponsiveListItemRenderer": {
+                                    "playlistItemData": { "videoId": "fanCover001" },
+                                    "flexColumns": [
+                                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Song Cover" }] } } },
+                                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Other Channel" }] } } }
+                                    ],
+                                    "overlay": { "musicItemThumbnailOverlayRenderer": { "content": { "musicPlayButtonRenderer": { "playNavigationEndpoint": { "watchEndpoint": { "videoId": "fanCover001", "watchEndpointMusicSupportedConfigs": { "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_UGC" } } } } } } } }
+                                  }
+                                },
+                                {
+                                  "musicResponsiveListItemRenderer": {
+                                    "playlistItemData": { "videoId": "artistOmv01" },
+                                    "flexColumns": [
+                                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Song Official MV" }] } } },
+                                      { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "RADWIMPS", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCradwimps" } } }, { "text": " • " }, { "text": "4:10" }] } } }
+                                    ],
+                                    "overlay": { "musicItemThumbnailOverlayRenderer": { "content": { "musicPlayButtonRenderer": { "playNavigationEndpoint": { "watchEndpoint": { "videoId": "artistOmv01", "watchEndpointMusicSupportedConfigs": { "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" } } } } } } } }
+                                  }
+                                }
+                              ]
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val matched = YtMusicParsers.parseOfficialMusicVideoFromSearch(videoSearchJson, "RADWIMPS", "UCradwimps")
+        assertNotNull(matched)
+        assertEquals("artistOmv01", matched!!.videoId)
+        assertEquals(250_000L, matched.durationMs)
+        assertNull(YtMusicParsers.parseOfficialMusicVideoFromSearch(videoSearchJson, "Someone Else", "UCother"))
     }
 }

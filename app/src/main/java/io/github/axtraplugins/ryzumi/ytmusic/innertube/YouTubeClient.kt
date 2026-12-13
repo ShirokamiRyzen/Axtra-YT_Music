@@ -172,6 +172,7 @@ data class YouTubeClient(
 
 object SearchParams {
     const val SONGS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+    const val VIDEOS = "EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D"
     const val ALBUMS = "EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D"
     const val ARTISTS = "EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D"
     const val COMMUNITY_PLAYLISTS = "EgeKAQQoAEABagoQAxAEEAoQCRAF"

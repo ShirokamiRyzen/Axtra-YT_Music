@@ -551,6 +551,93 @@ object YtMusicParsers {
         )
     }
 
+    /**
+     * Fallback finder for an artist's own Official Music Video (`MUSIC_VIDEO_TYPE_OMV`)
+     * from a YouTube Music Videos search response. Strictly requires `OMV` type and
+     * a matching artist id or normalized artist name so fan uploads/covers are ignored.
+     */
+    fun parseOfficialMusicVideoFromSearch(
+        root: JSONObject,
+        expectedArtist: String?,
+        expectedArtistId: String?,
+    ): OfficialVideoRef? {
+        val normExpectedArtist = expectedArtist?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (expectedArtistId.isNullOrBlank() && normExpectedArtist == null) return null
+
+        val tabs = root.optJSONObject("contents")
+            ?.optJSONObject("tabbedSearchResultsRenderer")
+            ?.optJSONArray("tabs") ?: return null
+
+        for (t in 0 until tabs.length()) {
+            val sections = tabs.optJSONObject(t)?.optJSONObject("tabRenderer")
+                ?.optJSONObject("content")
+                ?.optJSONObject("sectionListRenderer")
+                ?.optJSONArray("contents") ?: continue
+            for (s in 0 until sections.length()) {
+                val items = sections.optJSONObject(s)
+                    ?.optJSONObject("musicShelfRenderer")
+                    ?.optJSONArray("contents") ?: continue
+                for (i in 0 until items.length()) {
+                    val renderer = items.optJSONObject(i)
+                        ?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
+                    val videoType = extractResponsiveMusicVideoType(renderer)
+                    if (videoType != MUSIC_VIDEO_TYPE_OMV) continue
+                    val videoId = extractVideoId(renderer) ?: continue
+                    val subtitleRuns = extractFlexColumnRuns(renderer, 1)
+                    val subtitleGroups = splitRunsByBullet(subtitleRuns)
+                    val itemArtistId = extractArtistIdFromGroups(subtitleGroups)
+                    val itemArtist = extractArtistFromGroups(subtitleGroups)?.trim()?.lowercase()
+
+                    val artistMatches = (!expectedArtistId.isNullOrBlank() && itemArtistId == expectedArtistId) ||
+                        (normExpectedArtist != null && itemArtist != null &&
+                            (itemArtist == normExpectedArtist || itemArtist.contains(normExpectedArtist) || normExpectedArtist.contains(itemArtist)))
+                    if (!artistMatches) continue
+
+                    val title = extractFlexColumnText(renderer, 0) ?: videoId
+                    val durationMs = extractDurationMs(renderer, subtitleGroups)
+                    val thumb = extractBestThumbnail(renderer.optJSONObject("thumbnail"))
+                        ?: defaultVideoThumb(videoId)
+                    return OfficialVideoRef(
+                        videoId = videoId,
+                        title = title,
+                        durationMs = durationMs,
+                        thumbnail = thumb,
+                    )
+                }
+            }
+        }
+        return null
+    }
+
+    private fun extractResponsiveMusicVideoType(renderer: JSONObject): String? {
+        renderer.optJSONObject("overlay")
+            ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+            ?.optJSONObject("content")
+            ?.optJSONObject("musicPlayButtonRenderer")
+            ?.optJSONObject("playNavigationEndpoint")
+            ?.optJSONObject("watchEndpoint")
+            ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+            ?.optJSONObject("watchEndpointMusicConfig")
+            ?.optString("musicVideoType")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        val col0Runs = extractFlexColumnRuns(renderer, 0)
+        if (col0Runs != null) {
+            for (i in 0 until col0Runs.length()) {
+                col0Runs.optJSONObject(i)
+                    ?.optJSONObject("navigationEndpoint")
+                    ?.optJSONObject("watchEndpoint")
+                    ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                    ?.optJSONObject("watchEndpointMusicConfig")
+                    ?.optString("musicVideoType")
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { return it }
+            }
+        }
+        return extractMusicVideoType(renderer)
+    }
+
     fun parseLyricsBrowseId(nextRoot: JSONObject): String? {
         val tabs = nextRoot.optJSONObject("contents")
             ?.optJSONObject("singleColumnMusicWatchNextResultsRenderer")

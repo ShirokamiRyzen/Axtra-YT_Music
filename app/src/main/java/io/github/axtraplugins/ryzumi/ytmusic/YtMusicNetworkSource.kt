@@ -21,12 +21,16 @@ import io.github.axtraplugins.ryzumi.ytmusic.stream.YtMusicStreamResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 class YtMusicNetworkSource(
     private val config: YtMusicConfig,
     private val client: InnerTubeClient = InnerTubeClient(config),
     private val streamResolver: YtMusicStreamResolver = YtMusicStreamResolver(client, config),
 ) : NetworkSource {
+
+    private data class CachedOmv(val ref: YtMusicParsers.OfficialVideoRef?)
+    private val omvCache = ConcurrentHashMap<String, CachedOmv>()
 
     override suspend fun search(query: String, kind: NetKind): List<NetResult> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
@@ -173,15 +177,44 @@ class YtMusicNetworkSource(
 
     override suspend fun video(uri: String, maxHeight: Int): NetVideo? = withContext(Dispatchers.IO) {
         val videoId = requireVideoId(uri)
-        val nextResponse = runCatching { client.next(videoId = videoId) }.getOrNull() ?: return@withContext null
-        val omv = YtMusicParsers.parseOfficialMusicVideo(nextResponse, seedVideoId = videoId)
-            ?: return@withContext null
+        val cached = omvCache[videoId]
+        val omv = if (cached != null) {
+            cached.ref
+        } else {
+            val resolved = resolveOfficialVideoRef(videoId)
+            if (omvCache.size >= MAX_OMV_CACHE_ENTRIES) omvCache.clear()
+            omvCache[videoId] = CachedOmv(resolved)
+            resolved
+        } ?: return@withContext null
+
         streamResolver.resolveVideo(
             videoId = omv.videoId,
             maxHeight = maxHeight,
             fallbackTitle = omv.title,
             fallbackDurationMs = omv.durationMs,
             fallbackThumb = omv.thumbnail,
+        )
+    }
+
+    private fun resolveOfficialVideoRef(videoId: String): YtMusicParsers.OfficialVideoRef? {
+        val nextResponse = runCatching { client.next(videoId = videoId) }.getOrNull()
+        if (nextResponse != null) {
+            YtMusicParsers.parseOfficialMusicVideo(nextResponse, seedVideoId = videoId)?.let { return it }
+        }
+        // Strict fallback: search YT Music Videos for the artist's own Official Music Video (OMV)
+        val track = nextResponse?.let { YtMusicParsers.parseNextCurrentTrack(it, videoId) }
+            ?: runCatching {
+                val playerResp = client.player(videoId = videoId, client = YouTubeClient.WEB_REMIX)
+                YtMusicParsers.parsePlayerTrack(playerResp, videoId)
+            }.getOrNull()
+            ?: return null
+        val artist = track.artist?.takeIf { it.isNotBlank() } ?: return null
+        val query = "${track.title} $artist"
+        val searchResp = runCatching { client.search(query, SearchParams.VIDEOS) }.getOrNull() ?: return null
+        return YtMusicParsers.parseOfficialMusicVideoFromSearch(
+            root = searchResp,
+            expectedArtist = artist,
+            expectedArtistId = track.artistId,
         )
     }
 
@@ -230,6 +263,7 @@ class YtMusicNetworkSource(
     }
 
     fun clearCaches() {
+        omvCache.clear()
         streamResolver.clearCache()
         client.clearSession()
     }
@@ -249,5 +283,6 @@ class YtMusicNetworkSource(
         private const val PLAYLIST_BUDGET_MS = 24_000L
         private const val MAX_FEED_TRACKS = 120
         private const val FEED_BUDGET_MS = 18_000L
+        private const val MAX_OMV_CACHE_ENTRIES = 256
     }
 }
