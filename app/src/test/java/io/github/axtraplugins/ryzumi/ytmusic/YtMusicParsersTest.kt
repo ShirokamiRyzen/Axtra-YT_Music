@@ -617,10 +617,12 @@ class YtMusicParsersTest {
             }
             """.trimIndent(),
         )
-        val matched = YtMusicParsers.parseOfficialMusicVideoFromSearch(videoSearchJson, "RADWIMPS", "UCradwimps")
+        val matched = YtMusicParsers.parseOfficialMusicVideoFromSearch(videoSearchJson, "Song", "RADWIMPS", "UCradwimps")
         assertNotNull(matched)
         assertEquals("artistOmv01", matched!!.videoId)
         assertEquals(250_000L, matched.durationMs)
-        assertNull(YtMusicParsers.parseOfficialMusicVideoFromSearch(videoSearchJson, "Someone Else", "UCother"))
+        // Must reject different song by same artist (e.g. Nod-Krai must NOT match Cure For Me)
+        assertNull(YtMusicParsers.parseOfficialMusicVideoFromSearch(videoSearchJson, "Nod-Krai", "RADWIMPS", "UCradwimps"))
+        assertNull(YtMusicParsers.parseOfficialMusicVideoFromSearch(videoSearchJson, "Song", "Someone Else", "UCother"))
     }
 }

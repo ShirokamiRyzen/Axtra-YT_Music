@@ -36,6 +36,22 @@ class YtMusicNetworkSource(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
 
+        // If the user pasted a YouTube / YouTube Music link directly into the plugin search bar,
+        // resolve it immediately instead of sending the raw URL to YouTube's text search.
+        YtMusicLinkParser.parse(trimmed)?.let { parsedLink ->
+            resolveLinkAsSearchResults(parsedLink, kind)?.let { return@withContext it }
+        }
+
+        // Support explicit `video:` / `mv:` prefix in Songs tab to search YouTube Music Videos directly
+        if (kind == NetKind.SONGS) {
+            val videoQuery = stripVideoPrefix(trimmed)
+            if (videoQuery != null) {
+                if (videoQuery.isEmpty()) return@withContext emptyList()
+                val videoResp = client.search(videoQuery, SearchParams.VIDEOS)
+                return@withContext YtMusicParsers.parseSearch(videoResp, NetKind.SONGS)
+            }
+        }
+
         val params = when (kind) {
             NetKind.SONGS -> SearchParams.SONGS
             NetKind.ARTISTS -> SearchParams.ARTISTS
@@ -45,6 +61,16 @@ class YtMusicNetworkSource(
 
         val response = client.search(trimmed, params)
         val results = YtMusicParsers.parseSearch(response, kind)
+
+        if (kind == NetKind.SONGS && config.includeVideosInSearch) {
+            val videoHits = runCatching {
+                val videoResp = client.search(trimmed, SearchParams.VIDEOS)
+                YtMusicParsers.parseSearch(videoResp, NetKind.SONGS)
+            }.getOrDefault(emptyList())
+            if (videoHits.isNotEmpty()) {
+                return@withContext mergeSongsAndVideos(results, videoHits)
+            }
+        }
 
         if (kind == NetKind.PLAYLISTS && results.isEmpty()) {
             val featured = client.search(trimmed, SearchParams.FEATURED_PLAYLISTS)
@@ -213,10 +239,63 @@ class YtMusicNetworkSource(
         val searchResp = runCatching { client.search(query, SearchParams.VIDEOS) }.getOrNull() ?: return null
         return YtMusicParsers.parseOfficialMusicVideoFromSearch(
             root = searchResp,
+            expectedTitle = track.title,
             expectedArtist = artist,
             expectedArtistId = track.artistId,
         )
     }
+
+    private suspend fun resolveLinkAsSearchResults(link: NetLink, kind: NetKind): List<NetResult>? =
+        runCatching {
+            when (link) {
+                is NetLink.Song -> {
+                    val track = song(link.uri)
+                    listOf(NetResult.Song(track))
+                }
+                is NetLink.Album -> {
+                    val albumList = album(link.id)
+                    when (kind) {
+                        NetKind.SONGS -> albumList.tracks.map { NetResult.Song(it) }
+                        else -> listOf(
+                            NetResult.Album(
+                                id = albumList.id,
+                                title = albumList.title,
+                                caption = albumList.author,
+                                thumbnail = albumList.tracks.firstOrNull()?.thumbnail,
+                            ),
+                        )
+                    }
+                }
+                is NetLink.Playlist -> {
+                    val pl = playlist(link.id)
+                    when (kind) {
+                        NetKind.SONGS -> pl.tracks.map { NetResult.Song(it) }
+                        else -> listOf(
+                            NetResult.Playlist(
+                                id = pl.id,
+                                title = pl.title,
+                                caption = pl.author ?: "${pl.tracks.size} songs",
+                                thumbnail = pl.tracks.firstOrNull()?.thumbnail,
+                            ),
+                        )
+                    }
+                }
+                is NetLink.Artist -> {
+                    val art = artist(link.id)
+                    when (kind) {
+                        NetKind.SONGS -> art.songs.map { NetResult.Song(it) }
+                        else -> listOf(
+                            NetResult.Artist(
+                                id = art.id,
+                                name = art.name,
+                                caption = null,
+                                thumbnail = art.thumbnail,
+                            ),
+                        )
+                    }
+                }
+            }
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
 
     override suspend fun exportSettings(): String? = config.exportNonAuthSettingsJson()
 
@@ -268,6 +347,36 @@ class YtMusicNetworkSource(
         client.clearSession()
     }
 
+    private fun stripVideoPrefix(query: String): String? {
+        val lower = query.lowercase()
+        return when {
+            lower.startsWith("video:") -> query.substring(6).trim()
+            lower.startsWith("mv:") -> query.substring(3).trim()
+            else -> null
+        }
+    }
+
+    private fun mergeSongsAndVideos(
+        songs: List<NetResult>,
+        videos: List<NetResult>,
+    ): List<NetResult> {
+        val seen = HashSet<String>()
+        val out = mutableListOf<NetResult>()
+
+        fun addIfNew(item: NetResult) {
+            val key = (item as? NetResult.Song)?.track?.uri ?: return
+            if (seen.add(key)) out += item
+        }
+
+        // Keep top songs first, then top relevant videos (e.g. Live Performances / MVs), then remaining songs
+        val headSongs = songs.take(TOP_SONGS_BEFORE_VIDEOS)
+        val tailSongs = songs.drop(TOP_SONGS_BEFORE_VIDEOS)
+        headSongs.forEach(::addIfNew)
+        videos.take(MAX_MERGED_VIDEOS).forEach(::addIfNew)
+        tailSongs.forEach(::addIfNew)
+        return out
+    }
+
     private fun requireVideoId(uri: String): String {
         val scheme = NetUris.schemeOf(uri)
         if (scheme != YtMusicParsers.SCHEME) {
@@ -284,5 +393,7 @@ class YtMusicNetworkSource(
         private const val MAX_FEED_TRACKS = 120
         private const val FEED_BUDGET_MS = 18_000L
         private const val MAX_OMV_CACHE_ENTRIES = 256
+        private const val TOP_SONGS_BEFORE_VIDEOS = 5
+        private const val MAX_MERGED_VIDEOS = 8
     }
 }

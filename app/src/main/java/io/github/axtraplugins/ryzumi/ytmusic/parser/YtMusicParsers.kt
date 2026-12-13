@@ -510,7 +510,10 @@ object YtMusicParsers {
             val direct = item.optJSONObject("playlistPanelVideoRenderer")
             if (direct != null) {
                 val vid = direct.optString("videoId")
-                if (vid == seedVideoId && extractMusicVideoType(direct) == MUSIC_VIDEO_TYPE_OMV) {
+                val videoType = extractMusicVideoType(direct)
+                // If the user is already playing a video item (OMV or UGC live performance, i.e. not audio-only ATV),
+                // return the video itself directly.
+                if (vid == seedVideoId && (videoType == MUSIC_VIDEO_TYPE_OMV || videoType == MUSIC_VIDEO_TYPE_UGC)) {
                     return toOfficialVideoRef(direct, vid)
                 }
                 continue
@@ -530,9 +533,14 @@ object YtMusicParsers {
             val allRenderers = listOfNotNull(primary) + counterparts
             if (allRenderers.none { it.optString("videoId") == seedVideoId }) continue
             val omv = allRenderers.firstOrNull { extractMusicVideoType(it) == MUSIC_VIDEO_TYPE_OMV }
-                ?: return null
-            val omvId = omv.optString("videoId").takeIf { it.isNotBlank() } ?: return null
-            return toOfficialVideoRef(omv, omvId)
+            if (omv != null) {
+                val omvId = omv.optString("videoId").takeIf { it.isNotBlank() } ?: return null
+                return toOfficialVideoRef(omv, omvId)
+            }
+            val selfVideo = allRenderers.firstOrNull {
+                it.optString("videoId") == seedVideoId && extractMusicVideoType(it) == MUSIC_VIDEO_TYPE_UGC
+            } ?: return null
+            return toOfficialVideoRef(selfVideo, seedVideoId)
         }
         return null
     }
@@ -553,14 +561,18 @@ object YtMusicParsers {
 
     /**
      * Fallback finder for an artist's own Official Music Video (`MUSIC_VIDEO_TYPE_OMV`)
-     * from a YouTube Music Videos search response. Strictly requires `OMV` type and
-     * a matching artist id or normalized artist name so fan uploads/covers are ignored.
+     * from a YouTube Music Videos search response. Strictly requires `OMV` type, a matching
+     * song title, AND a matching artist id or normalized artist name so unrelated videos
+     * (e.g. another song by the same artist) or fan uploads are ignored.
      */
     fun parseOfficialMusicVideoFromSearch(
         root: JSONObject,
+        expectedTitle: String,
         expectedArtist: String?,
         expectedArtistId: String?,
     ): OfficialVideoRef? {
+        val expectedTokens = normalizeTitleTokens(expectedTitle)
+        if (expectedTokens.isEmpty()) return null
         val normExpectedArtist = expectedArtist?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (expectedArtistId.isNullOrBlank() && normExpectedArtist == null) return null
 
@@ -583,6 +595,9 @@ object YtMusicParsers {
                     val videoType = extractResponsiveMusicVideoType(renderer)
                     if (videoType != MUSIC_VIDEO_TYPE_OMV) continue
                     val videoId = extractVideoId(renderer) ?: continue
+                    val title = extractFlexColumnText(renderer, 0) ?: continue
+                    if (!titlesMatch(expectedTokens, title)) continue
+
                     val subtitleRuns = extractFlexColumnRuns(renderer, 1)
                     val subtitleGroups = splitRunsByBullet(subtitleRuns)
                     val itemArtistId = extractArtistIdFromGroups(subtitleGroups)
@@ -593,7 +608,6 @@ object YtMusicParsers {
                             (itemArtist == normExpectedArtist || itemArtist.contains(normExpectedArtist) || normExpectedArtist.contains(itemArtist)))
                     if (!artistMatches) continue
 
-                    val title = extractFlexColumnText(renderer, 0) ?: videoId
                     val durationMs = extractDurationMs(renderer, subtitleGroups)
                     val thumb = extractBestThumbnail(renderer.optJSONObject("thumbnail"))
                         ?: defaultVideoThumb(videoId)
@@ -607,6 +621,31 @@ object YtMusicParsers {
             }
         }
         return null
+    }
+
+    internal fun titlesMatch(expectedTokens: Set<String>, candidateTitle: String): Boolean {
+        if (expectedTokens.isEmpty()) return false
+        val candidateTokens = normalizeTitleTokens(candidateTitle)
+        if (candidateTokens.isEmpty()) return false
+        val matched = expectedTokens.count { it in candidateTokens }
+        return if (expectedTokens.size <= 2) {
+            matched == expectedTokens.size
+        } else {
+            matched * 100 / expectedTokens.size >= 70
+        }
+    }
+
+    private fun normalizeTitleTokens(raw: String): Set<String> {
+        val stripped = raw
+            .replace(Regex("""\([^)]*\)"""), " ")
+            .replace(Regex("""\[[^\]]*]"""), " ")
+            .lowercase()
+        return Regex("""[\p{L}\p{N}]+""")
+            .findAll(stripped)
+            .map { it.value }
+            .filter { it.length >= 2 || it.any { ch -> ch.code > 127 } }
+            .filterNot { it in TITLE_NOISE_WORDS }
+            .toSet()
     }
 
     private fun extractResponsiveMusicVideoType(renderer: JSONObject): String? {
@@ -1280,10 +1319,15 @@ object YtMusicParsers {
 
     private const val MUSIC_VIDEO_TYPE_ATV = "MUSIC_VIDEO_TYPE_ATV"
     private const val MUSIC_VIDEO_TYPE_OMV = "MUSIC_VIDEO_TYPE_OMV"
+    private const val MUSIC_VIDEO_TYPE_UGC = "MUSIC_VIDEO_TYPE_UGC"
     private val YEAR_REGEX = Regex("""^\d{4}$""")
     private val SMALL_LH3_SIZE_REGEX = Regex("""=w\d{2,3}-h\d{2,3}-""")
     private val TYPE_LABELS = setOf(
         "song", "video", "artist", "album", "single", "ep", "playlist", "podcast", "episode",
         "lagu", "artis", "daftar putar",
+    )
+    private val TITLE_NOISE_WORDS = setOf(
+        "official", "video", "music", "mv", "audio", "lyric", "lyrics", "hd", "4k", "remaster",
+        "remastered", "ver", "version", "feat", "ft", "the",
     )
 }

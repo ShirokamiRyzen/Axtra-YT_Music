@@ -43,6 +43,7 @@ class SettingsActivity : Activity() {
     private lateinit var qualitySpinner: Spinner
     private lateinit var clientSpinner: Spinner
     private lateinit var offlineCacheCheckBox: CheckBox
+    private lateinit var includeVideosCheckBox: CheckBox
     private lateinit var cookieInput: EditText
     private lateinit var libraryStatusView: TextView
     private lateinit var importLikedButton: Button
@@ -63,6 +64,7 @@ class SettingsActivity : Activity() {
         qualitySpinner = findViewById(R.id.spinner_quality)
         clientSpinner = findViewById(R.id.spinner_client)
         offlineCacheCheckBox = findViewById(R.id.checkbox_offline_cache)
+        includeVideosCheckBox = findViewById(R.id.checkbox_include_videos)
         cookieInput = findViewById(R.id.input_cookie)
         libraryStatusView = findViewById(R.id.library_status)
         importLikedButton = findViewById(R.id.btn_import_liked)
@@ -154,6 +156,10 @@ class SettingsActivity : Activity() {
         offlineCacheCheckBox.isChecked = config.allowOfflineCache
         offlineCacheCheckBox.setOnCheckedChangeListener { _, isChecked ->
             config.allowOfflineCache = isChecked
+        }
+        includeVideosCheckBox.isChecked = config.includeVideosInSearch
+        includeVideosCheckBox.setOnCheckedChangeListener { _, isChecked ->
+            config.includeVideosInSearch = isChecked
         }
     }
 

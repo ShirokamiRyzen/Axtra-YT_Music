@@ -21,6 +21,7 @@
     <string name="client_visionos">visionOS</string>
     <string name="client_ios">iOS</string>
     <string name="offline_cache_label">Allow offline cache in Axtra MP (Keep)</string>
+    <string name="include_videos_label">Include YouTube Videos in Song search (also supports video: / mv: prefix)</string>
 
     <string name="account_section">Account (Optional)</string>
     <string name="cookie_hint">Paste YouTube Music Cookie header (optional; works without login)</string>
