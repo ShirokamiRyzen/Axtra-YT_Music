@@ -70,6 +70,12 @@ class YtMusicLiveTest {
         val feedMs = System.currentTimeMillis() - tFeed
         println("LIVE FEED (${feedMs}ms): ${feed.size} tracks | first=${feed.firstOrNull()?.title}")
 
+        // 4d. Official Music Video (OMV)
+        val tVideo = System.currentTimeMillis()
+        val video = source.video(firstSong.uri, 720)
+        val videoMs = System.currentTimeMillis() - tVideo
+        println("LIVE VIDEO (${videoMs}ms): title=${video?.title} | height=${video?.height} | format=${video?.stream?.format} | mime=${video?.stream?.mimeType}")
+
         // 5. Search & load album
         val albumResults = source.search("Random Access Memories Daft Punk", NetKind.ALBUMS)
         val firstAlbum = albumResults.filterIsInstance<NetResult.Album>().firstOrNull()
