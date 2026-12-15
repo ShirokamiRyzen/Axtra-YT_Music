@@ -798,4 +798,240 @@ class YtMusicParsersTest {
         val ranked = YtMusicNetworkSource.rankFindCandidates(target, listOf(slowRemix, exactMatch))
         assertEquals("ytmusic:exact001", ranked.first().uri)
     }
+
+    @Test
+    fun parseNextRadioPageExtractsTracksContinuationAutomixAndRelated() {
+        val root = JSONObject(
+            """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [
+                        {
+                          "tabRenderer": {
+                            "title": "Up next",
+                            "content": {
+                              "musicQueueRenderer": {
+                                "content": {
+                                  "playlistPanelRenderer": {
+                                    "contents": [
+                                      {
+                                        "playlistPanelVideoRenderer": {
+                                          "videoId": "seed123",
+                                          "title": { "runs": [{ "text": "Seed Song" }] },
+                                          "longBylineText": { "runs": [{ "text": "Seed Artist" }, { "text": " • " }, { "text": "Seed Album" }, { "text": " • " }, { "text": "2022" }] },
+                                          "lengthText": { "runs": [{ "text": "3:10" }] }
+                                        }
+                                      },
+                                      {
+                                        "playlistPanelVideoRenderer": {
+                                          "videoId": "rad001",
+                                          "title": { "runs": [{ "text": "Radio Hit 1" }] },
+                                          "longBylineText": { "runs": [{ "text": "Artist A" }, { "text": " • " }, { "text": "Album A" }, { "text": " • " }, { "text": "2021" }] },
+                                          "lengthText": { "runs": [{ "text": "3:45" }] }
+                                        }
+                                      },
+                                      {
+                                        "automixPreviewVideoRenderer": {
+                                          "content": {
+                                            "automixPlaylistVideoRenderer": {
+                                              "navigationEndpoint": {
+                                                "watchPlaylistEndpoint": {
+                                                  "playlistId": "RDAMVMseed123",
+                                                  "params": "wAEB"
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    ],
+                                    "continuations": [
+                                      {
+                                        "nextRadioContinuationData": {
+                                          "continuation": "CONT_TOKEN_1"
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "tabRenderer": {
+                            "title": "Related",
+                            "endpoint": {
+                              "browseEndpoint": {
+                                "browseId": "MPTRt_related123"
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val page = YtMusicParsers.parseNextRadioPage(root, seedVideoId = "seed123")
+        assertEquals(1, page.tracks.size)
+        assertEquals("ytmusic:rad001", page.tracks.first().uri)
+        assertEquals(2021, page.tracks.first().year)
+        assertEquals("CONT_TOKEN_1", page.continuation)
+        assertEquals("RDAMVMseed123", page.automix?.playlistId)
+        assertEquals("wAEB", page.automix?.params)
+        assertEquals("MPTRt_related123", page.relatedBrowseId)
+        assertEquals("Seed Song", page.seedTrack?.title)
+        assertEquals(2022, page.seedTrack?.year)
+    }
+
+    @Test
+    fun parseNextRadioContinuationAndRelatedSongsWork() {
+        val contJson = JSONObject(
+            """
+            {
+              "continuationContents": {
+                "playlistPanelContinuation": {
+                  "contents": [
+                    {
+                      "playlistPanelVideoRenderer": {
+                        "videoId": "seed123",
+                        "title": { "runs": [{ "text": "Seed Song" }] },
+                        "shortBylineText": { "runs": [{ "text": "Seed Artist" }] },
+                        "lengthText": { "runs": [{ "text": "3:10" }] }
+                      }
+                    },
+                    {
+                      "playlistPanelVideoRenderer": {
+                        "videoId": "cont001",
+                        "title": { "runs": [{ "text": "Continued Track" }] },
+                        "shortBylineText": { "runs": [{ "text": "Artist B" }] },
+                        "lengthText": { "runs": [{ "text": "4:00" }] }
+                      }
+                    }
+                  ],
+                  "continuations": [
+                    {
+                      "nextRadioContinuationData": {
+                        "continuation": "CONT_TOKEN_2"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val cont = YtMusicParsers.parseNextRadioContinuation(contJson, seedVideoId = "seed123")
+        assertEquals(1, cont.tracks.size)
+        assertEquals("ytmusic:cont001", cont.tracks.first().uri)
+        assertEquals("CONT_TOKEN_2", cont.continuation)
+
+        val relatedJson = JSONObject(
+            """
+            {
+              "contents": {
+                "sectionListRenderer": {
+                  "contents": [
+                    {
+                      "musicCarouselShelfRenderer": {
+                        "contents": [
+                          {
+                            "musicResponsiveListItemRenderer": {
+                              "playlistItemData": { "videoId": "seed123" },
+                              "flexColumns": [
+                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Seed Song" }] } } },
+                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Seed Artist" }] } } }
+                              ]
+                            }
+                          },
+                          {
+                            "musicResponsiveListItemRenderer": {
+                              "playlistItemData": { "videoId": "rel001" },
+                              "flexColumns": [
+                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Related Gem" }] } } },
+                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artist C" }] } } }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "musicCarouselShelfRenderer": {
+                        "contents": [
+                          {
+                            "musicTwoRowItemRenderer": {
+                              "title": { "runs": [{ "text": "Some Playlist" }] },
+                              "navigationEndpoint": { "browseEndpoint": { "browseId": "VLPL123" } }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val related = YtMusicParsers.parseRelatedSongs(relatedJson, seedVideoId = "seed123")
+        assertEquals(1, related.size)
+        assertEquals("ytmusic:rel001", related.first().uri)
+        assertEquals("Related Gem", related.first().title)
+    }
+
+    @Test
+    fun buildSimilarQueueDeduplicatesFiltersNoiseBlendsAndSpacesArtists() {
+        val seed = NetTrack("ytmusic:seed", "Sparkle", "RADWIMPS", 410_000L, null)
+        val radio = listOf(
+            // Duplicate of seed by normalized title+artist (different videoId) -> excluded
+            NetTrack("ytmusic:seed_mv", "Sparkle (Music Video)", "RADWIMPS", 410_000L, null),
+            // Same artist clustered at top -> should be spaced and capped
+            NetTrack("ytmusic:r1", "Zenzenzense", "RADWIMPS", 240_000L, null),
+            NetTrack("ytmusic:r2", "Nandemonaiya", "RADWIMPS", 340_000L, null),
+            NetTrack("ytmusic:r3", "Dream Lantern", "RADWIMPS", 130_000L, null),
+            NetTrack("ytmusic:r4", "Grand Escape", "RADWIMPS", 330_000L, null),
+            // Karaoke noise -> filtered
+            NetTrack("ytmusic:karaoke", "Sparkle (Karaoke Version)", "Party Tyme", 200_000L, null),
+            NetTrack("ytmusic:r5", "Lemon", "Kenshi Yonezu", 255_000L, null),
+            NetTrack("ytmusic:r6", "Kaikai Kitan", "Eve", 220_000L, null),
+            NetTrack("ytmusic:r7", "Pretender", "Official HIGE DANdism", 326_000L, null),
+            NetTrack("ytmusic:r8", "Gurenge", "LiSA", 238_000L, null),
+            NetTrack("ytmusic:r9", "Idol", "YOASOBI", 213_000L, null),
+        )
+        val related = listOf(
+            // Duplicate of r5 with 0 duration -> radio version must win
+            NetTrack("ytmusic:r5_alt", "Lemon", "Kenshi Yonezu", 0L, null),
+            NetTrack("ytmusic:rel1", "Kataomoi", "Aimer", 0L, null),
+            NetTrack("ytmusic:rel2", "RPG", "SEKAI NO OWARI", 0L, null),
+        )
+
+        val queue = YtMusicNetworkSource.buildSimilarQueue(
+            seedVideoId = "seed",
+            seedTrack = seed,
+            radioTracks = radio,
+            relatedTracks = related,
+        )
+
+        assertTrue(queue.none { it.uri == "ytmusic:seed_mv" })
+        assertTrue(queue.none { it.uri == "ytmusic:karaoke" })
+        assertTrue(queue.none { it.uri == "ytmusic:r5_alt" })
+        assertTrue(queue.any { it.uri == "ytmusic:r5" && it.durationMs == 255_000L })
+        assertTrue(queue.any { it.uri == "ytmusic:rel1" })
+        assertTrue(queue.any { it.uri == "ytmusic:rel2" })
+
+        // Verify seed artist is not clustered back-to-back at the very top
+        assertEquals("RADWIMPS", queue[0].artist)
+        assertTrue("Expected non-RADWIMPS artist spaced in between", queue[1].artist != "RADWIMPS")
+    }
 }

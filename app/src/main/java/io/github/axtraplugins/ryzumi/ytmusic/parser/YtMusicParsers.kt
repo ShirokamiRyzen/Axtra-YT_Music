@@ -41,6 +41,19 @@ object YtMusicParsers {
         val thumbnail: String?,
     )
 
+    data class AutomixRef(
+        val playlistId: String,
+        val params: String?,
+    )
+
+    data class NextRadioPageResult(
+        val tracks: List<NetTrack>,
+        val continuation: String?,
+        val automix: AutomixRef?,
+        val relatedBrowseId: String?,
+        val seedTrack: NetTrack?,
+    )
+
     fun parseSearch(root: JSONObject, kind: NetKind): List<NetResult> {
         val out = mutableListOf<NetResult>()
         val tabs = root.optJSONObject("contents")
@@ -384,27 +397,138 @@ object YtMusicParsers {
         return normalized.take(2_000).takeIf { it.isNotBlank() }
     }
 
-    fun parseNextSimilar(root: JSONObject, seedVideoId: String): List<NetTrack> {
-        val out = mutableListOf<NetTrack>()
+    fun parseNextSimilar(root: JSONObject, seedVideoId: String): List<NetTrack> =
+        parseNextRadioPage(root, seedVideoId).tracks
+
+    fun parseNextRadioPage(root: JSONObject, seedVideoId: String): NextRadioPageResult {
         val tabs = root.optJSONObject("contents")
             ?.optJSONObject("singleColumnMusicWatchNextResultsRenderer")
             ?.optJSONObject("tabbedRenderer")
             ?.optJSONObject("watchNextTabbedResultsRenderer")
-            ?.optJSONArray("tabs") ?: return out
+            ?.optJSONArray("tabs")
+            ?: return NextRadioPageResult(emptyList(), null, null, null, null)
+
+        var relatedBrowseId: String? = null
+        for (i in 0 until tabs.length()) {
+            val bid = tabs.optJSONObject(i)
+                ?.optJSONObject("tabRenderer")
+                ?.optJSONObject("endpoint")
+                ?.optJSONObject("browseEndpoint")
+                ?.optString("browseId")
+                ?.takeIf { it.startsWith("MPTRt_") }
+            if (bid != null) {
+                relatedBrowseId = bid
+                break
+            }
+        }
 
         val panel = tabs.optJSONObject(0)
             ?.optJSONObject("tabRenderer")
             ?.optJSONObject("content")
             ?.optJSONObject("musicQueueRenderer")
             ?.optJSONObject("content")
-            ?.optJSONObject("playlistPanelRenderer") ?: return out
+            ?.optJSONObject("playlistPanelRenderer")
+            ?: return NextRadioPageResult(emptyList(), null, null, relatedBrowseId, null)
 
-        val contents = panel.optJSONArray("contents") ?: return out
+        val contents = panel.optJSONArray("contents")
+        val (tracks, automix) = if (contents != null) {
+            parsePanelContents(contents, seedVideoId)
+        } else {
+            emptyList<NetTrack>() to null
+        }
+
+        return NextRadioPageResult(
+            tracks = tracks,
+            continuation = extractNextRadioContinuation(panel),
+            automix = automix,
+            relatedBrowseId = relatedBrowseId,
+            seedTrack = parseNextCurrentTrack(root, seedVideoId),
+        )
+    }
+
+    fun parseNextRadioContinuation(root: JSONObject, seedVideoId: String): ContinuationResult {
+        val panel = root.optJSONObject("continuationContents")
+            ?.optJSONObject("playlistPanelContinuation")
+            ?: return ContinuationResult(emptyList(), null)
+
+        val contents = panel.optJSONArray("contents")
+        val tracks = if (contents != null) {
+            parsePanelContents(contents, seedVideoId).first
+        } else {
+            emptyList()
+        }
+        return ContinuationResult(
+            tracks = tracks,
+            continuation = extractNextRadioContinuation(panel),
+        )
+    }
+
+    fun parseRelatedSongs(
+        root: JSONObject,
+        seedVideoId: String,
+        maxTracks: Int = 30,
+    ): List<NetTrack> {
+        val out = mutableListOf<NetTrack>()
+        val seen = HashSet<String>()
+        seen += NetUris.of(SCHEME, seedVideoId)
+
+        val sections = root.optJSONObject("contents")
+            ?.optJSONObject("sectionListRenderer")
+            ?.optJSONArray("contents")
+            ?.takeIf { it.length() > 0 }
+            ?: findMainSections(root)
+
+        for (i in 0 until sections.length()) {
+            if (out.size >= maxTracks) break
+            val section = sections.optJSONObject(i) ?: continue
+            val contents = section.optJSONObject("musicCarouselShelfRenderer")?.optJSONArray("contents")
+                ?: section.optJSONObject("musicShelfRenderer")?.optJSONArray("contents")
+                ?: continue
+
+            for (j in 0 until contents.length()) {
+                if (out.size >= maxTracks) break
+                val item = contents.optJSONObject(j) ?: continue
+                val renderer = item.optJSONObject("musicResponsiveListItemRenderer") ?: continue
+                val track = parseResponsiveTrack(
+                    renderer = renderer,
+                    defaultArtist = null,
+                    defaultAlbum = null,
+                    defaultThumb = null,
+                ) ?: continue
+                if (seen.add(track.uri)) {
+                    out += track
+                }
+            }
+        }
+        return out
+    }
+
+    private fun parsePanelContents(
+        contents: JSONArray,
+        seedVideoId: String,
+    ): Pair<List<NetTrack>, AutomixRef?> {
+        val out = mutableListOf<NetTrack>()
+        var automix: AutomixRef? = null
         val seen = HashSet<String>()
         seen += seedVideoId
 
         for (i in 0 until contents.length()) {
             val item = contents.optJSONObject(i) ?: continue
+            if (automix == null) {
+                val automixEp = item.optJSONObject("automixPreviewVideoRenderer")
+                    ?.optJSONObject("content")
+                    ?.optJSONObject("automixPlaylistVideoRenderer")
+                    ?.optJSONObject("navigationEndpoint")
+                    ?.optJSONObject("watchPlaylistEndpoint")
+                val plId = automixEp?.optString("playlistId")?.takeIf { it.isNotBlank() }
+                if (plId != null) {
+                    automix = AutomixRef(
+                        playlistId = plId,
+                        params = automixEp.optString("params").takeIf { it.isNotBlank() },
+                    )
+                }
+            }
+
             val videoRenderer = resolvePanelVideoRenderer(item) ?: continue
 
             val videoId = videoRenderer.optString("videoId").takeIf { it.isNotBlank() } ?: continue
@@ -418,6 +542,7 @@ object YtMusicParsers {
             val artistId = extractArtistIdFromGroups(bylineGroups)
             val album = extractAlbumFromGroups(bylineGroups)
             val albumId = extractAlbumIdFromGroups(bylineGroups)
+            val year = extractYearFromGroups(bylineGroups)
             val durationMs = extractRunsText(videoRenderer.optJSONObject("lengthText"))
                 ?.let(::parseDurationMs) ?: 0L
             val thumb = extractBestThumbnail(videoRenderer.optJSONObject("thumbnail"))
@@ -433,10 +558,24 @@ object YtMusicParsers {
                 album = album,
                 artistId = artistId,
                 albumId = albumId,
+                year = year,
                 explicit = explicit,
             )
         }
-        return out
+        return out to automix
+    }
+
+    private fun extractNextRadioContinuation(container: JSONObject): String? {
+        val continuations = container.optJSONArray("continuations") ?: return null
+        for (i in 0 until continuations.length()) {
+            val item = continuations.optJSONObject(i) ?: continue
+            val token = item.optJSONObject("nextRadioContinuationData")?.optString("continuation")
+                ?.takeIf { it.isNotBlank() }
+                ?: item.optJSONObject("nextContinuationData")?.optString("continuation")
+                    ?.takeIf { it.isNotBlank() }
+            if (token != null) return token
+        }
+        return null
     }
 
     fun parseHomeFeed(root: JSONObject, maxTracks: Int = 60): List<NetTrack> =

@@ -83,13 +83,17 @@ class InnerTubeClient(
 
     @Throws(IOException::class)
     fun next(
-        videoId: String,
+        videoId: String? = null,
         playlistId: String? = null,
+        params: String? = null,
+        continuation: String? = null,
         client: YouTubeClient = YouTubeClient.WEB_REMIX,
     ): JSONObject {
         val body = JSONObject().apply {
-            put("videoId", videoId)
+            if (!videoId.isNullOrBlank()) put("videoId", videoId)
             if (!playlistId.isNullOrBlank()) put("playlistId", playlistId)
+            if (!params.isNullOrBlank()) put("params", params)
+            if (!continuation.isNullOrBlank()) put("continuation", continuation)
             put("isAudioOnly", true)
             put("enablePersistentPlaylistPanel", true)
         }

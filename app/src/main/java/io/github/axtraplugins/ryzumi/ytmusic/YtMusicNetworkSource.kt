@@ -173,8 +173,72 @@ class YtMusicNetworkSource(
 
     override suspend fun similar(uri: String): List<NetTrack> = withContext(Dispatchers.IO) {
         val videoId = requireVideoId(uri)
+        val startedAt = System.currentTimeMillis()
         val response = client.next(videoId = videoId, playlistId = "RDAMVM$videoId")
-        YtMusicParsers.parseNextSimilar(response, seedVideoId = videoId)
+        val primary = YtMusicParsers.parseNextRadioPage(response, seedVideoId = videoId)
+
+        val radioTracks = primary.tracks.toMutableList()
+        var continuation = primary.continuation
+        var relatedBrowseId = primary.relatedBrowseId
+        var seedTrack = primary.seedTrack
+        var automix = primary.automix
+
+        // 1. Automix fallback if RDAMVM returned very few tracks
+        if (radioTracks.size < MIN_PRIMARY_RADIO_TRACKS && System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS) {
+            if (automix == null) {
+                val fallbackResp = runCatching { client.next(videoId = videoId) }.getOrNull()
+                if (fallbackResp != null) {
+                    val fallbackPage = YtMusicParsers.parseNextRadioPage(fallbackResp, seedVideoId = videoId)
+                    automix = fallbackPage.automix
+                    if (relatedBrowseId == null) relatedBrowseId = fallbackPage.relatedBrowseId
+                    if (seedTrack == null) seedTrack = fallbackPage.seedTrack
+                }
+            }
+            val automixRef = automix
+            if (automixRef != null && System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS) {
+                val automixResp = runCatching {
+                    client.next(
+                        videoId = videoId,
+                        playlistId = automixRef.playlistId,
+                        params = automixRef.params,
+                    )
+                }.getOrNull()
+                if (automixResp != null) {
+                    val automixPage = YtMusicParsers.parseNextRadioPage(automixResp, seedVideoId = videoId)
+                    radioTracks.addAll(automixPage.tracks)
+                    if (continuation == null) continuation = automixPage.continuation
+                    if (relatedBrowseId == null) relatedBrowseId = automixPage.relatedBrowseId
+                    if (seedTrack == null) seedTrack = automixPage.seedTrack
+                }
+            }
+        }
+
+        // 2. Fetch one radio continuation page when queue is below target size
+        val contToken = continuation
+        if (radioTracks.size < TARGET_RADIO_TRACKS && contToken != null && System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS) {
+            val contResp = runCatching { client.next(continuation = contToken) }.getOrNull()
+            if (contResp != null) {
+                val contPage = YtMusicParsers.parseNextRadioContinuation(contResp, seedVideoId = videoId)
+                radioTracks.addAll(contPage.tracks)
+            }
+        }
+
+        // 3. Enrich with "You might also like" from the Related tab (MPTRt_...)
+        val relatedTracks = if (relatedBrowseId != null && System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS) {
+            runCatching {
+                val relResp = client.browse(browseId = relatedBrowseId)
+                YtMusicParsers.parseRelatedSongs(relResp, seedVideoId = videoId)
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        buildSimilarQueue(
+            seedVideoId = videoId,
+            seedTrack = seedTrack,
+            radioTracks = radioTracks,
+            relatedTracks = relatedTracks,
+        )
     }
 
     override suspend fun find(song: NetTrack): List<NetTrack> = withContext(Dispatchers.IO) {
@@ -439,10 +503,145 @@ class YtMusicNetworkSource(
         private const val TOP_SONGS_BEFORE_VIDEOS = 5
         private const val MAX_MERGED_VIDEOS = 8
         private const val MAX_FIND_RESULTS = 5
+        private const val SIMILAR_BUDGET_MS = 18_000L
+        private const val MIN_PRIMARY_RADIO_TRACKS = 5
+        private const val TARGET_RADIO_TRACKS = 80
+        private const val MAX_SIMILAR_TRACKS = 100
+        private const val RADIO_HEAD_COUNT = 4
+        private const val ARTIST_MIN_GAP = 2
+        private const val MAX_SEED_ARTIST_IN_TOP_WINDOW = 3
+        private const val TOP_WINDOW_SIZE = 15
 
         private val PAREN_REGEX = Regex("\\s*[(\\[][^)\\]]*[)\\]]")
         private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}\\s]+")
         private val SPACE_REGEX = Regex("\\s+")
+        private val NOISE_TITLE_KEYWORDS = listOf(
+            "karaoke",
+            "made popular by",
+            "in the style of",
+            "originally performed by",
+            "tribute to",
+        )
+
+        internal fun buildSimilarQueue(
+            seedVideoId: String,
+            seedTrack: NetTrack?,
+            radioTracks: List<NetTrack>,
+            relatedTracks: List<NetTrack>,
+            maxTracks: Int = MAX_SIMILAR_TRACKS,
+        ): List<NetTrack> {
+            val seedUri = NetUris.of(YtMusicParsers.SCHEME, seedVideoId)
+            val seedSignature = seedTrack?.let(::trackDedupeKey)
+            val seedArtist = normalizePrimaryArtist(seedTrack?.artist)
+            val seedIsNoise = seedTrack?.let(::isLowQualityQueueNoise) == true
+
+            val seenUris = HashSet<String>().apply { add(seedUri) }
+            val seenKeys = HashSet<String>().apply { if (seedSignature != null) add(seedSignature) }
+
+            fun dedupe(tracks: List<NetTrack>): List<NetTrack> {
+                val out = mutableListOf<NetTrack>()
+                for (track in tracks) {
+                    if (!seenUris.add(track.uri)) continue
+                    val key = trackDedupeKey(track)
+                    if (key != null && !seenKeys.add(key)) continue
+                    out += track
+                }
+                return out
+            }
+
+            val dedupedRadio = dedupe(radioTracks)
+            val dedupedRelated = dedupe(relatedTracks)
+
+            val combinedCount = dedupedRadio.size + dedupedRelated.size
+            val cleanRadio = filterQueueNoise(dedupedRadio, seedIsNoise, combinedCount)
+            val cleanRelated = filterQueueNoise(dedupedRelated, seedIsNoise, combinedCount)
+
+            // Keep top radio tracks first, then interleave unique Related tracks every 3 radio tracks
+            val blended = mutableListOf<NetTrack>()
+            val head = cleanRadio.take(RADIO_HEAD_COUNT)
+            val tailRadio = cleanRadio.drop(RADIO_HEAD_COUNT)
+            blended.addAll(head)
+
+            var relatedIdx = 0
+            for (i in tailRadio.indices) {
+                blended.add(tailRadio[i])
+                if ((i + 1) % 3 == 0 && relatedIdx < cleanRelated.size) {
+                    blended.add(cleanRelated[relatedIdx++])
+                }
+            }
+            while (relatedIdx < cleanRelated.size) {
+                blended.add(cleanRelated[relatedIdx++])
+            }
+
+            return smoothArtistSpacing(blended, seedArtist).take(maxTracks)
+        }
+
+        private fun filterQueueNoise(
+            tracks: List<NetTrack>,
+            seedIsNoise: Boolean,
+            totalCandidateCount: Int,
+        ): List<NetTrack> {
+            if (seedIsNoise || tracks.isEmpty()) return tracks
+            val filtered = tracks.filterNot(::isLowQualityQueueNoise)
+            return if (filtered.isNotEmpty() || totalCandidateCount >= 10) filtered else tracks
+        }
+
+        private fun isLowQualityQueueNoise(track: NetTrack): Boolean {
+            val titleLower = track.title.lowercase()
+            val artistLower = track.artist.orEmpty().lowercase()
+            return NOISE_TITLE_KEYWORDS.any { kw ->
+                titleLower.contains(kw) || artistLower.contains(kw)
+            }
+        }
+
+        private fun smoothArtistSpacing(
+            tracks: List<NetTrack>,
+            seedArtist: String?,
+        ): List<NetTrack> {
+            if (tracks.size <= 2) return tracks
+            val remaining = tracks.toMutableList()
+            val result = mutableListOf<NetTrack>()
+            var seedArtistInTop = 0
+
+            while (remaining.isNotEmpty()) {
+                val recentArtists = result.takeLast(ARTIST_MIN_GAP)
+                    .mapNotNull { normalizePrimaryArtist(it.artist) }
+                val inTopWindow = result.size < TOP_WINDOW_SIZE
+
+                val pickIdx = remaining.indexOfFirst { candidate ->
+                    val artist = normalizePrimaryArtist(candidate.artist)
+                    val tooClose = artist != null && artist in recentArtists
+                    val exceedsSeedCap = inTopWindow &&
+                        seedArtist != null &&
+                        artist == seedArtist &&
+                        seedArtistInTop >= MAX_SEED_ARTIST_IN_TOP_WINDOW
+                    !tooClose && !exceedsSeedCap
+                }.takeIf { it >= 0 } ?: 0
+
+                val chosen = remaining.removeAt(pickIdx)
+                if (inTopWindow && seedArtist != null && normalizePrimaryArtist(chosen.artist) == seedArtist) {
+                    seedArtistInTop++
+                }
+                result.add(chosen)
+            }
+            return result
+        }
+
+        private fun trackDedupeKey(track: NetTrack): String? {
+            val baseTitle = normalizeForMatch(track.title.replace(PAREN_REGEX, " "))
+                .ifEmpty { normalizeForMatch(track.title) }
+            val artist = normalizePrimaryArtist(track.artist) ?: return null
+            if (baseTitle.isEmpty()) return null
+            return "$baseTitle|$artist"
+        }
+
+        private fun normalizePrimaryArtist(raw: String?): String? {
+            val primary = raw?.split(",", "&", " feat.", " ft.", " x ", "·")
+                ?.firstOrNull()
+                ?.let(::normalizeForMatch)
+                ?.takeIf { it.isNotBlank() }
+            return primary
+        }
 
         internal fun rankFindCandidates(target: NetTrack, candidates: List<NetTrack>): List<NetTrack> {
             val unique = candidates.distinctBy { it.uri }
