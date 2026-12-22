@@ -182,6 +182,14 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
             else prefs.edit().putString(KEY_LATEST_RELEASE_NOTES, cleaned).apply()
         }
 
+    var lastNotifiedReleaseTag: String?
+        get() = prefs.getString(KEY_LAST_NOTIFIED_RELEASE_TAG, null)?.trim()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) prefs.edit().remove(KEY_LAST_NOTIFIED_RELEASE_TAG).apply()
+            else prefs.edit().putString(KEY_LAST_NOTIFIED_RELEASE_TAG, cleaned).apply()
+        }
+
     override fun exportNonAuthSettingsJson(): String {
         val obj = JSONObject().apply {
             put(KEY_QUALITY, audioQuality.name)
@@ -232,6 +240,7 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
         private const val KEY_LATEST_RELEASE_URL = "latest_release_url"
         private const val KEY_LATEST_APK_URL = "latest_apk_url"
         private const val KEY_LATEST_RELEASE_NOTES = "latest_release_notes"
+        private const val KEY_LAST_NOTIFIED_RELEASE_TAG = "last_notified_release_tag"
         private const val KEY_LANG = "lang"
         private const val KEY_COUNTRY = "country"
     }

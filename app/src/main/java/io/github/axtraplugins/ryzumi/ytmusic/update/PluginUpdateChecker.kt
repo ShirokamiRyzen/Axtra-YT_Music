@@ -13,6 +13,7 @@ object PluginUpdateChecker {
     const val OWNER = "ShirokamiRyzen"
     const val REPO = "Axtra-YT_Music"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"
+    const val PLUGIN_PAGE_URL = "https://axtramp.app/en/plugins/shirokamiryzen/ytmusic"
 
     data class ReleaseInfo(
         val tagName: String,

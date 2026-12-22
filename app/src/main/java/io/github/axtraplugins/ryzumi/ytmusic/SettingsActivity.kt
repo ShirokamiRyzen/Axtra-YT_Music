@@ -1,7 +1,10 @@
 package io.github.axtraplugins.ryzumi.ytmusic
 
+import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
@@ -9,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.webkit.CookieManager
@@ -96,6 +100,8 @@ class SettingsActivity : Activity() {
     private lateinit var testOutputView: TextView
     private lateinit var versionStatusView: TextView
     private lateinit var checkUpdateButton: Button
+    private var shownUpdateDialogTag: String? = null
+    private var notificationPrompted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,6 +149,7 @@ class SettingsActivity : Activity() {
         setupLibraryControls()
         setupSelfTest()
         setupUpdateControls()
+        requestNotificationPermissionIfNeeded()
     }
 
     override fun onResume() {
@@ -741,6 +748,16 @@ class SettingsActivity : Activity() {
             ?.takeIf { it.isNotBlank() }
             ?: "1.7.0"
 
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            !notificationPrompted &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPrompted = true
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        }
+    }
+
     private fun setupUpdateControls() {
         val currentVersion = currentPluginVersion()
         versionStatusView.text = "Version $currentVersion"
@@ -751,16 +768,15 @@ class SettingsActivity : Activity() {
             !cachedUrl.isNullOrBlank() &&
             PluginUpdateChecker.isNewerVersion(currentVersion, cachedTag)
         ) {
-            showUpdateBanner(
-                currentVersion = currentVersion,
-                release = PluginUpdateChecker.ReleaseInfo(
-                    tagName = cachedTag,
-                    versionName = cachedTag.removePrefix("v").removePrefix("V"),
-                    htmlUrl = cachedUrl,
-                    apkDownloadUrl = config.latestApkUrl,
-                    notes = config.latestReleaseNotes,
-                ),
+            val cachedRelease = PluginUpdateChecker.ReleaseInfo(
+                tagName = cachedTag,
+                versionName = cachedTag.removePrefix("v").removePrefix("V"),
+                htmlUrl = cachedUrl,
+                apkDownloadUrl = config.latestApkUrl,
+                notes = config.latestReleaseNotes,
             )
+            showUpdateBanner(currentVersion, cachedRelease)
+            maybeShowUpdateDialog(currentVersion, cachedRelease, force = false)
         }
 
         checkUpdateButton.setOnClickListener {
@@ -792,6 +808,7 @@ class SettingsActivity : Activity() {
                 if (force) {
                     val err = result.exceptionOrNull()?.message ?: "Unable to reach GitHub"
                     versionStatusView.text = "Version $currentVersion • Update check failed ($err)"
+                    Toast.makeText(this@SettingsActivity, "Update check failed: $err", Toast.LENGTH_SHORT).show()
                 }
                 return@launch
             }
@@ -804,9 +821,17 @@ class SettingsActivity : Activity() {
 
             if (PluginUpdateChecker.isNewerVersion(currentVersion, release.tagName)) {
                 showUpdateBanner(currentVersion, release)
+                maybeShowUpdateDialog(currentVersion, release, force = force)
             } else {
                 updateBanner.visibility = View.GONE
                 versionStatusView.text = "Version $currentVersion • Up to date"
+                if (force) {
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "You're on the latest version (v$currentVersion).",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             }
         }
     }
@@ -819,12 +844,7 @@ class SettingsActivity : Activity() {
         updateTitleView.text = "Update available: ${release.tagName} (installed v$currentVersion)"
         versionStatusView.text = "Version $currentVersion • Update available (${release.tagName})"
 
-        val cleanedNotes = release.notes
-            ?.lineSequence()
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() && !it.startsWith("## ") }
-            ?.take(4)
-            ?.joinToString("\n")
+        val cleanedNotes = cleanReleaseNotes(release.notes, maxLines = 4)
         if (!cleanedNotes.isNullOrBlank()) {
             updateNotesView.visibility = View.VISIBLE
             updateNotesView.text = cleanedNotes
@@ -832,10 +852,50 @@ class SettingsActivity : Activity() {
             updateNotesView.visibility = View.GONE
         }
 
-        val downloadTarget = release.apkDownloadUrl ?: release.htmlUrl
-        updateDownloadButton.setOnClickListener { openExternalUrl(downloadTarget) }
+        updateDownloadButton.setOnClickListener { openExternalUrl(PluginUpdateChecker.PLUGIN_PAGE_URL) }
         updateReleaseButton.setOnClickListener { openExternalUrl(release.htmlUrl) }
     }
+
+    private fun maybeShowUpdateDialog(
+        currentVersion: String,
+        release: PluginUpdateChecker.ReleaseInfo,
+        force: Boolean,
+    ) {
+        if (!force && shownUpdateDialogTag == release.tagName) return
+        shownUpdateDialogTag = release.tagName
+        if (isFinishing || isDestroyed) return
+
+        val notes = cleanReleaseNotes(release.notes, maxLines = 6)
+        val message = buildString {
+            append("Installed: v$currentVersion\n")
+            append("Latest: ${release.tagName}")
+            if (!notes.isNullOrBlank()) {
+                append("\n\n")
+                append(notes)
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Update Available (${release.tagName})")
+            .setMessage(message)
+            .setPositiveButton(R.string.update_download) { _, _ ->
+                openExternalUrl(PluginUpdateChecker.PLUGIN_PAGE_URL)
+            }
+            .setNeutralButton(R.string.update_view_release) { _, _ ->
+                openExternalUrl(release.htmlUrl)
+            }
+            .setNegativeButton(R.string.update_later, null)
+            .show()
+    }
+
+    private fun cleanReleaseNotes(rawNotes: String?, maxLines: Int): String? =
+        rawNotes
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() && !it.startsWith("## ") }
+            ?.take(maxLines)
+            ?.joinToString("\n")
+            ?.takeIf { it.isNotBlank() }
 
     private fun openExternalUrl(url: String) {
         runCatching {
@@ -847,6 +907,7 @@ class SettingsActivity : Activity() {
 
     companion object {
         private const val REQUEST_GOOGLE_LOGIN = 1001
+        private const val REQUEST_NOTIFICATIONS = 1002
         private const val UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000L
     }
 }

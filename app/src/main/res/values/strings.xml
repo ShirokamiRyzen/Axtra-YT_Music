@@ -60,6 +60,7 @@
     <string name="updates_section">Plugin Updates</string>
     <string name="check_updates">Check for Updates</string>
     <string name="checking_updates">Checking GitHub Releases…</string>
-    <string name="update_download">Download APK</string>
-    <string name="update_view_release">View Release</string>
+    <string name="update_download">Update Plugin</string>
+    <string name="update_view_release">GitHub Release</string>
+    <string name="update_later">Later</string>
 </resources>
