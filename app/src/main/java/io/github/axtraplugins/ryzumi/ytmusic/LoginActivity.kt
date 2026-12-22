@@ -40,7 +40,6 @@ class LoginActivity : Activity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            userAgentString = MOBILE_CHROME_UA
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -97,8 +96,6 @@ class LoginActivity : Activity() {
         const val EXTRA_COOKIE = "extra_cookie"
         private const val YTM_ORIGIN = "https://music.youtube.com"
         private const val LOGIN_URL =
-            "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F"
-        private const val MOBILE_CHROME_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com"
     }
 }
