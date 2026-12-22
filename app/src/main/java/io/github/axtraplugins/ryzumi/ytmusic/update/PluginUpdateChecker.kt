@@ -95,6 +95,68 @@ object PluginUpdateChecker {
         return current.isPrerelease && !candidate.isPrerelease
     }
 
+    fun formatReleaseNotes(rawNotes: String?, maxLines: Int = 6): String? {
+        if (rawNotes.isNullOrBlank() || maxLines <= 0) return null
+        val out = mutableListOf<String>()
+        var skipSection = false
+        var emittedWhatsNew = false
+
+        for (rawLine in rawNotes.lineSequence()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            if (trimmed.startsWith("## ") && !trimmed.startsWith("### ")) continue
+            if (trimmed.startsWith("**Full Changelog**", ignoreCase = true) ||
+                trimmed.startsWith("Full Changelog", ignoreCase = true)
+            ) {
+                continue
+            }
+
+            if (trimmed.startsWith("### ")) {
+                val heading = trimmed.removePrefix("### ").trim()
+                if (heading.equals("Requirements", ignoreCase = true)) {
+                    skipSection = true
+                } else {
+                    skipSection = false
+                    if (heading.equals("Changes", ignoreCase = true) ||
+                        heading.equals("What's Changed", ignoreCase = true)
+                    ) {
+                        if (!emittedWhatsNew) {
+                            out += "What's new:"
+                            emittedWhatsNew = true
+                        }
+                    } else {
+                        out += "$heading:"
+                    }
+                }
+                if (out.size >= maxLines) break
+                continue
+            }
+
+            if (skipSection) continue
+
+            var cleaned = trimmed
+                .replace(MARKDOWN_LINK_REGEX, "$1")
+                .replace("**", "")
+                .replace("__", "")
+                .replace("`", "")
+                .replace(COMMIT_HASH_SUFFIX_REGEX, "")
+                .trim()
+            if (cleaned.startsWith("- ")) {
+                cleaned = "• " + cleaned.substring(2).trim()
+            } else if (cleaned.startsWith("* ")) {
+                cleaned = "• " + cleaned.substring(2).trim()
+            }
+            if (cleaned.isNotEmpty()) {
+                out += cleaned
+                if (out.size >= maxLines) break
+            }
+        }
+        return out.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
+    private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)]\([^)]+\)""")
+    private val COMMIT_HASH_SUFFIX_REGEX = Regex("""\s*\([0-9a-fA-F]{7,10}\)$""")
+
     private data class ParsedVersion(val core: List<Int>, val isPrerelease: Boolean)
 
     private fun parseSemver(raw: String): ParsedVersion? {

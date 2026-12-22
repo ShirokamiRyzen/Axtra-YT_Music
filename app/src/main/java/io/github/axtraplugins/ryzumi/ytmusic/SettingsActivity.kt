@@ -844,7 +844,7 @@ class SettingsActivity : Activity() {
         updateTitleView.text = "Update available: ${release.tagName} (installed v$currentVersion)"
         versionStatusView.text = "Version $currentVersion • Update available (${release.tagName})"
 
-        val cleanedNotes = cleanReleaseNotes(release.notes, maxLines = 4)
+        val cleanedNotes = PluginUpdateChecker.formatReleaseNotes(release.notes, maxLines = 4)
         if (!cleanedNotes.isNullOrBlank()) {
             updateNotesView.visibility = View.VISIBLE
             updateNotesView.text = cleanedNotes
@@ -865,7 +865,7 @@ class SettingsActivity : Activity() {
         shownUpdateDialogTag = release.tagName
         if (isFinishing || isDestroyed) return
 
-        val notes = cleanReleaseNotes(release.notes, maxLines = 6)
+        val notes = PluginUpdateChecker.formatReleaseNotes(release.notes, maxLines = 6)
         val message = buildString {
             append("Installed: v$currentVersion\n")
             append("Latest: ${release.tagName}")
@@ -887,15 +887,6 @@ class SettingsActivity : Activity() {
             .setNegativeButton(R.string.update_later, null)
             .show()
     }
-
-    private fun cleanReleaseNotes(rawNotes: String?, maxLines: Int): String? =
-        rawNotes
-            ?.lineSequence()
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() && !it.startsWith("## ") }
-            ?.take(maxLines)
-            ?.joinToString("\n")
-            ?.takeIf { it.isNotBlank() }
 
     private fun openExternalUrl(url: String) {
         runCatching {

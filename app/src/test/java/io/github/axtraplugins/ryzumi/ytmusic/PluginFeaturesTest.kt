@@ -214,4 +214,25 @@ class PluginFeaturesTest {
             cleaned,
         )
     }
+
+    @Test
+    fun formatReleaseNotesStripsMarkdownAndRequirements() {
+        val raw = """
+            ## YT Music for Axtra v1.7.1
+
+            ### Changes
+            - fix: use native WebView UA for Google login (v1.7.1) (4969e91)
+
+            ### Requirements
+            - **Axtra MP** (versionCode 10+)
+            - **Android 9.0+** (API 28+)
+            **Full Changelog**: https://github.com/ShirokamiRyzen/Axtra-YT_Music/compare/v1.7.0...v1.7.1
+        """.trimIndent()
+
+        val formatted = PluginUpdateChecker.formatReleaseNotes(raw, maxLines = 6)
+        assertEquals(
+            "What's new:\n• fix: use native WebView UA for Google login (v1.7.1)",
+            formatted,
+        )
+    }
 }
