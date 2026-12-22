@@ -19,6 +19,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".LoginActivity"
+            android:exported="false"
+            android:label="@string/sign_in_google"
+            android:theme="@android:style/Theme.DeviceDefault" />
+
         <provider
             android:name=".YtMusicSourceProvider"
             android:authorities="${applicationId}.source"

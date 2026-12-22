@@ -448,6 +448,24 @@ class YtMusicNetworkSource(
         out
     }
 
+    suspend fun accountInfo(): YtMusicParsers.AccountInfo? = withContext(Dispatchers.IO) {
+        if (config.cookie.isNullOrBlank()) return@withContext null
+        val response = client.accountMenu()
+        YtMusicParsers.parseAccountMenu(response)
+    }
+
+    suspend fun userPlaylists(): List<YtMusicParsers.LibraryItemRef> = withContext(Dispatchers.IO) {
+        if (config.cookie.isNullOrBlank()) return@withContext emptyList()
+        val response = client.browse(browseId = "FEmusic_liked_playlists")
+        YtMusicParsers.parseLibraryItems(response, isAlbum = false)
+    }
+
+    suspend fun userAlbums(): List<YtMusicParsers.LibraryItemRef> = withContext(Dispatchers.IO) {
+        if (config.cookie.isNullOrBlank()) return@withContext emptyList()
+        val response = client.browse(browseId = "FEmusic_liked_albums")
+        YtMusicParsers.parseLibraryItems(response, isAlbum = true)
+    }
+
     fun clearCaches() {
         omvCache.clear()
         streamResolver.clearCache()

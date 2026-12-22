@@ -102,6 +102,86 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
             else prefs.edit().putString(KEY_COUNTRY, cleaned).apply()
         }
 
+    var accountName: String?
+        get() = prefs.getString(KEY_ACCOUNT_NAME, null)?.trim()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) prefs.edit().remove(KEY_ACCOUNT_NAME).apply()
+            else prefs.edit().putString(KEY_ACCOUNT_NAME, cleaned).apply()
+        }
+
+    var accountHandle: String?
+        get() = prefs.getString(KEY_ACCOUNT_HANDLE, null)?.trim()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) prefs.edit().remove(KEY_ACCOUNT_HANDLE).apply()
+            else prefs.edit().putString(KEY_ACCOUNT_HANDLE, cleaned).apply()
+        }
+
+    var accountAvatarUrl: String?
+        get() = prefs.getString(KEY_ACCOUNT_AVATAR_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) prefs.edit().remove(KEY_ACCOUNT_AVATAR_URL).apply()
+            else prefs.edit().putString(KEY_ACCOUNT_AVATAR_URL, cleaned).apply()
+        }
+
+    var lastSyncSummary: String?
+        get() = prefs.getString(KEY_LAST_SYNC_SUMMARY, null)?.trim()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) prefs.edit().remove(KEY_LAST_SYNC_SUMMARY).apply()
+            else prefs.edit().putString(KEY_LAST_SYNC_SUMMARY, cleaned).apply()
+        }
+
+    fun clearAccount() {
+        prefs.edit()
+            .remove(KEY_COOKIE)
+            .remove(KEY_ACCOUNT_NAME)
+            .remove(KEY_ACCOUNT_HANDLE)
+            .remove(KEY_ACCOUNT_AVATAR_URL)
+            .remove(KEY_LAST_SYNC_SUMMARY)
+            .apply()
+    }
+
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, value).apply()
+        }
+
+    var latestReleaseTag: String?
+        get() = prefs.getString(KEY_LATEST_RELEASE_TAG, null)?.trim()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) prefs.edit().remove(KEY_LATEST_RELEASE_TAG).apply()
+            else prefs.edit().putString(KEY_LATEST_RELEASE_TAG, cleaned).apply()
+        }
+
+    var latestReleaseUrl: String?
+        get() = prefs.getString(KEY_LATEST_RELEASE_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) prefs.edit().remove(KEY_LATEST_RELEASE_URL).apply()
+            else prefs.edit().putString(KEY_LATEST_RELEASE_URL, cleaned).apply()
+        }
+
+    var latestApkUrl: String?
+        get() = prefs.getString(KEY_LATEST_APK_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) prefs.edit().remove(KEY_LATEST_APK_URL).apply()
+            else prefs.edit().putString(KEY_LATEST_APK_URL, cleaned).apply()
+        }
+
+    var latestReleaseNotes: String?
+        get() = prefs.getString(KEY_LATEST_RELEASE_NOTES, null)?.trim()?.takeIf { it.isNotEmpty() }
+        set(value) {
+            val cleaned = value?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) prefs.edit().remove(KEY_LATEST_RELEASE_NOTES).apply()
+            else prefs.edit().putString(KEY_LATEST_RELEASE_NOTES, cleaned).apply()
+        }
+
     override fun exportNonAuthSettingsJson(): String {
         val obj = JSONObject().apply {
             put(KEY_QUALITY, audioQuality.name)
@@ -143,6 +223,15 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
         private const val KEY_OFFLINE_CACHE = "offline_cache"
         private const val KEY_INCLUDE_VIDEOS = "include_videos_in_search"
         private const val KEY_COOKIE = "cookie"
+        private const val KEY_ACCOUNT_NAME = "account_name"
+        private const val KEY_ACCOUNT_HANDLE = "account_handle"
+        private const val KEY_ACCOUNT_AVATAR_URL = "account_avatar_url"
+        private const val KEY_LAST_SYNC_SUMMARY = "last_sync_summary"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        private const val KEY_LATEST_RELEASE_TAG = "latest_release_tag"
+        private const val KEY_LATEST_RELEASE_URL = "latest_release_url"
+        private const val KEY_LATEST_APK_URL = "latest_apk_url"
+        private const val KEY_LATEST_RELEASE_NOTES = "latest_release_notes"
         private const val KEY_LANG = "lang"
         private const val KEY_COUNTRY = "country"
     }

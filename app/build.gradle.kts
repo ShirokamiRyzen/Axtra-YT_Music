@@ -21,8 +21,8 @@ android {
         applicationId = "io.github.axtraplugins.ryzumi.ytmusic"
         minSdk = 28
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.5.0"
+        versionCode = 11
+        versionName = "1.7.0"
     }
 
     compileOptions {

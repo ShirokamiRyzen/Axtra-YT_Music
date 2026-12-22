@@ -24,12 +24,22 @@
     <string name="include_videos_label">Include YouTube Videos in Song search (also supports video: / mv: prefix)</string>
 
     <string name="account_section">Account (Optional)</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="or_cookie_login">Or sign in manually with Cookie</string>
     <string name="cookie_hint">Paste YouTube Music Cookie header (optional; works without login)</string>
-    <string name="save">Save</string>
-    <string name="clear">Clear</string>
-    <string name="cookie_saved">Cookie saved</string>
-    <string name="cookie_saved_incomplete">Cookie saved, but missing __Secure-3PAPISID/SAPISID (copy full Cookie header from Network tab for login)</string>
-    <string name="cookie_cleared">Cookie cleared</string>
+    <string name="login">Login</string>
+    <string name="login_with_cookie">Login with Cookie</string>
+    <string name="cancel">Cancel</string>
+    <string name="done">Done</string>
+    <string name="sign_out">Sign out</string>
+    <string name="sync_account">Sync to Axtra</string>
+    <string name="account_avatar_desc">Account profile photo</string>
+    <string name="account_signed_in_subtitle">Signed in with YouTube Music. Your home feed, playlists, and likes sync to Axtra.</string>
+    <string name="login_verifying">Verifying cookie with YouTube Music…</string>
+    <string name="login_missing_cookie">Paste a valid YouTube Music Cookie header first.</string>
+    <string name="login_incomplete_cookie">Missing __Secure-3PAPISID/SAPISID or session cookie. Copy full Cookie header from Network tab.</string>
+    <string name="login_failed">Login failed: cookie is invalid or expired.</string>
+    <string name="signed_out">Signed out</string>
 
     <string name="library_section">Axtra Library Sync</string>
     <string name="library_checking">Checking Axtra Library permission…</string>
@@ -46,4 +56,10 @@
     <string name="run_test">Run Full Diagnostics</string>
     <string name="test_running">Testing search, stream, lyrics, video, feed &amp; library…</string>
     <string name="test_idle">Tap to verify Search, Stream, Timed Lyrics, Music Video, Feed, and Axtra Library.</string>
+
+    <string name="updates_section">Plugin Updates</string>
+    <string name="check_updates">Check for Updates</string>
+    <string name="checking_updates">Checking GitHub Releases…</string>
+    <string name="update_download">Download APK</string>
+    <string name="update_view_release">View Release</string>
 </resources>

@@ -43,6 +43,20 @@ class InnerTubeClient(
     }
 
     @Throws(IOException::class)
+    fun accountMenu(): JSONObject {
+        val body = JSONObject().apply {
+            put("deviceTheme", "DEVICE_THEME_SUPPORTED")
+            put("userInterfaceTheme", "USER_INTERFACE_THEME_DARK")
+        }
+        return post(
+            endpoint = "account/account_menu",
+            client = YouTubeClient.WEB_REMIX,
+            body = body,
+            useCookies = true,
+        )
+    }
+
+    @Throws(IOException::class)
     fun search(query: String, params: String? = null): JSONObject {
         val body = JSONObject().apply {
             put("query", query)
@@ -222,7 +236,8 @@ class InnerTubeClient(
         useCookies: Boolean,
         querySuffix: String = "?prettyPrint=false",
     ): JSONObject {
-        val activeCookie = if (useCookies && client.supportsCookies) config.cookie else null
+        val rawCookie = if (useCookies && client.supportsCookies) config.cookie else null
+        val activeCookie = rawCookie?.let(::sanitizeCookieHeader)?.takeIf { it.isNotEmpty() }
         val cookieHash = activeCookie?.hashCode()
         if (useCookies && client.supportsCookies && cookieHash != lastCookieHash) {
             cachedCatalogVisitorData = null
@@ -314,6 +329,36 @@ class InnerTubeClient(
             .callTimeout(5, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
+
+        internal fun hasRequiredAuthCookie(cookie: String): Boolean {
+            val keys = cookie.split(';')
+                .mapNotNull { part ->
+                    val idx = part.indexOf('=')
+                    if (idx > 0) part.substring(0, idx).trim() else null
+                }
+                .toSet()
+            val hasSapisid = "__Secure-3PAPISID" in keys || "SAPISID" in keys || "__Secure-1PAPISID" in keys
+            val hasSession = "__Secure-3PSID" in keys || "__Secure-1PSID" in keys || "SID" in keys
+            return hasSapisid && hasSession
+        }
+
+        internal fun sanitizeCookieHeader(raw: String): String {
+            val withoutPrefix = raw.trim().replaceFirst(Regex("(?i)^cookie\\s*:\\s*"), "")
+            return withoutPrefix
+                .replace("\r\n", ";")
+                .replace('\r', ';')
+                .replace('\n', ';')
+                .split(';')
+                .mapNotNull { part ->
+                    val cleaned = part.filter { it in '\u0020'..'\u007E' }.trim()
+                    val eqIdx = cleaned.indexOf('=')
+                    if (eqIdx <= 0) return@mapNotNull null
+                    val name = cleaned.substring(0, eqIdx).trim()
+                    val value = cleaned.substring(eqIdx + 1).trim()
+                    if (name.isEmpty()) null else "$name=$value"
+                }
+                .joinToString("; ")
+        }
 
         internal fun buildSapisidAuthHeader(cookie: String, origin: String): String? {
             val cookies = cookie.split(';')

@@ -54,6 +54,152 @@ object YtMusicParsers {
         val seedTrack: NetTrack?,
     )
 
+    data class AccountInfo(
+        val name: String,
+        val handle: String?,
+        val avatarUrl: String?,
+    )
+
+    data class LibraryItemRef(
+        val id: String,
+        val title: String,
+        val subtitle: String?,
+        val isAlbum: Boolean,
+    )
+
+    fun parseAccountMenu(root: JSONObject): AccountInfo? {
+        val actions = root.optJSONArray("actions")
+        var header: JSONObject? = null
+        if (actions != null) {
+            for (i in 0 until actions.length()) {
+                val candidate = actions.optJSONObject(i)
+                    ?.optJSONObject("openPopupAction")
+                    ?.optJSONObject("popup")
+                    ?.optJSONObject("multiPageMenuRenderer")
+                    ?.optJSONObject("header")
+                    ?.optJSONObject("activeAccountHeaderRenderer")
+                if (candidate != null) {
+                    header = candidate
+                    break
+                }
+            }
+        }
+        if (header == null) {
+            header = findObjectByKey(root, "activeAccountHeaderRenderer")
+        }
+        if (header == null) return null
+
+        val name = extractRunsText(header.optJSONObject("accountName")) ?: return null
+        val handle = extractRunsText(header.optJSONObject("channelHandle"))
+            ?: extractRunsText(header.optJSONObject("email"))
+        val avatarUrl = extractBestThumbnail(header.optJSONObject("accountPhoto"))
+        return AccountInfo(
+            name = name,
+            handle = handle,
+            avatarUrl = avatarUrl,
+        )
+    }
+
+    fun parseLibraryItems(root: JSONObject, isAlbum: Boolean): List<LibraryItemRef> {
+        val out = mutableListOf<LibraryItemRef>()
+        val seenIds = HashSet<String>()
+
+        fun addItem(rawBrowseId: String?, title: String?, subtitle: String?) {
+            val rawId = rawBrowseId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+            val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: return
+            val normalizedId = if (isAlbum) {
+                if (rawId.startsWith("MPREb_") || rawId.startsWith("OLAK5uy_")) rawId else return
+            } else {
+                val stripped = rawId.removePrefix("VL")
+                if (stripped.isEmpty() ||
+                    stripped == "LM" ||
+                    stripped == "SE" ||
+                    stripped.startsWith("FEmusic_") ||
+                    stripped.startsWith("UC")
+                ) {
+                    return
+                }
+                stripped
+            }
+            if (seenIds.add(normalizedId)) {
+                out += LibraryItemRef(
+                    id = normalizedId,
+                    title = cleanTitle,
+                    subtitle = subtitle?.trim()?.takeIf { it.isNotEmpty() },
+                    isAlbum = isAlbum,
+                )
+            }
+        }
+
+        fun scanItemsArray(items: JSONArray?) {
+            if (items == null) return
+            for (i in 0 until items.length()) {
+                val entry = items.optJSONObject(i) ?: continue
+                entry.optJSONObject("musicTwoRowItemRenderer")?.let { twoRow ->
+                    val browseId = twoRow.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("browseEndpoint")
+                        ?.optString("browseId")
+                    val title = extractRunsText(twoRow.optJSONObject("title"))
+                    val subtitle = extractRunsText(twoRow.optJSONObject("subtitle"))
+                    addItem(browseId, title, subtitle)
+                }
+                entry.optJSONObject("musicResponsiveListItemRenderer")?.let { listItem ->
+                    val browseId = listItem.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("browseEndpoint")
+                        ?.optString("browseId")
+                    val title = extractFlexColumnText(listItem, 0)
+                    val subtitle = extractFlexColumnText(listItem, 1)
+                    addItem(browseId, title, subtitle)
+                }
+            }
+        }
+
+        val tabs = root.optJSONObject("contents")
+            ?.optJSONObject("singleColumnBrowseResultsRenderer")
+            ?.optJSONArray("tabs") ?: return out
+
+        for (t in 0 until tabs.length()) {
+            val sections = tabs.optJSONObject(t)
+                ?.optJSONObject("tabRenderer")
+                ?.optJSONObject("content")
+                ?.optJSONObject("sectionListRenderer")
+                ?.optJSONArray("contents") ?: continue
+            for (s in 0 until sections.length()) {
+                val section = sections.optJSONObject(s) ?: continue
+                scanItemsArray(section.optJSONObject("gridRenderer")?.optJSONArray("items"))
+                scanItemsArray(section.optJSONObject("musicCarouselShelfRenderer")?.optJSONArray("contents"))
+                scanItemsArray(section.optJSONObject("musicShelfRenderer")?.optJSONArray("contents"))
+                section.optJSONObject("itemSectionRenderer")?.optJSONArray("contents")?.let { inner ->
+                    for (k in 0 until inner.length()) {
+                        val innerObj = inner.optJSONObject(k) ?: continue
+                        scanItemsArray(innerObj.optJSONObject("gridRenderer")?.optJSONArray("items"))
+                        scanItemsArray(innerObj.optJSONObject("musicShelfRenderer")?.optJSONArray("contents"))
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun findObjectByKey(node: Any?, targetKey: String): JSONObject? {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject(targetKey)?.let { return it }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    findObjectByKey(node.opt(key), targetKey)?.let { return it }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    findObjectByKey(node.opt(i), targetKey)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
     fun parseSearch(root: JSONObject, kind: NetKind): List<NetResult> {
         val out = mutableListOf<NetResult>()
         val tabs = root.optJSONObject("contents")
