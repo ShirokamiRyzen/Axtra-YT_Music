@@ -25,6 +25,10 @@ interface YtMusicConfig {
         get() = true
     val includeVideosInSearch: Boolean
         get() = true
+    val pureYtMusicRadio: Boolean
+        get() = true
+    val allowNonMusic: Boolean
+        get() = true
     val cookie: String?
     val languageCode: String
     val countryCode: String
@@ -63,6 +67,18 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
         get() = prefs.getBoolean(KEY_INCLUDE_VIDEOS, true)
         set(value) {
             prefs.edit().putBoolean(KEY_INCLUDE_VIDEOS, value).apply()
+        }
+
+    override var pureYtMusicRadio: Boolean
+        get() = prefs.getBoolean(KEY_PURE_YT_RADIO, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_PURE_YT_RADIO, value).apply()
+        }
+
+    override var allowNonMusic: Boolean
+        get() = prefs.getBoolean(KEY_ALLOW_NON_MUSIC, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ALLOW_NON_MUSIC, value).apply()
         }
 
     override var cookie: String?
@@ -196,6 +212,8 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
             put(KEY_STREAM_CLIENT, streamClient.name)
             put(KEY_OFFLINE_CACHE, allowOfflineCache)
             put(KEY_INCLUDE_VIDEOS, includeVideosInSearch)
+            put(KEY_PURE_YT_RADIO, pureYtMusicRadio)
+            put(KEY_ALLOW_NON_MUSIC, allowNonMusic)
             prefs.getString(KEY_LANG, null)?.takeIf { it.isNotBlank() }?.let { put(KEY_LANG, it) }
             prefs.getString(KEY_COUNTRY, null)?.takeIf { it.isNotBlank() }?.let { put(KEY_COUNTRY, it) }
         }
@@ -216,6 +234,12 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
         if (obj.has(KEY_INCLUDE_VIDEOS)) {
             includeVideosInSearch = obj.optBoolean(KEY_INCLUDE_VIDEOS, true)
         }
+        if (obj.has(KEY_PURE_YT_RADIO)) {
+            pureYtMusicRadio = obj.optBoolean(KEY_PURE_YT_RADIO, true)
+        }
+        if (obj.has(KEY_ALLOW_NON_MUSIC)) {
+            allowNonMusic = obj.optBoolean(KEY_ALLOW_NON_MUSIC, true)
+        }
         if (obj.has(KEY_LANG)) {
             languageCode = obj.optString(KEY_LANG, "")
         }
@@ -230,6 +254,8 @@ class PrefsYtMusicConfig(context: Context) : YtMusicConfig {
         private const val KEY_STREAM_CLIENT = "stream_client"
         private const val KEY_OFFLINE_CACHE = "offline_cache"
         private const val KEY_INCLUDE_VIDEOS = "include_videos_in_search"
+        private const val KEY_PURE_YT_RADIO = "pure_yt_music_radio"
+        private const val KEY_ALLOW_NON_MUSIC = "allow_non_music"
         private const val KEY_COOKIE = "cookie"
         private const val KEY_ACCOUNT_NAME = "account_name"
         private const val KEY_ACCOUNT_HANDLE = "account_handle"

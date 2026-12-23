@@ -67,7 +67,8 @@ class YtMusicStreamResolver(
     fun resolve(videoId: String): NetStream {
         val quality = config.audioQuality
         val streamCachePolicy = currentCachePolicy()
-        val cacheKey = "$videoId:${quality.name}:${streamCachePolicy.name}"
+        val allowNonMusic = config.allowNonMusic
+        val cacheKey = "$videoId:${quality.name}:${streamCachePolicy.name}:$allowNonMusic"
         getCached(cacheKey)?.let { return it }
 
         client.ensureVisitorData()
@@ -112,7 +113,19 @@ class YtMusicStreamResolver(
                 continue
             }
 
-            val expectedDurationMs = response.optJSONObject("videoDetails")
+            val videoDetails = response.optJSONObject("videoDetails")
+            if (!allowNonMusic && videoDetails != null) {
+                val isLive = videoDetails.optBoolean("isLive", false)
+                val musicVideoType = videoDetails.optString("musicVideoType")
+                if (isLive || musicVideoType == "MUSIC_VIDEO_TYPE_UGC") {
+                    throw NetUnavailable(
+                        NetUnavailable.Reason.OTHER,
+                        "Non-music YouTube video playback is disabled in plugin settings",
+                    )
+                }
+            }
+
+            val expectedDurationMs = videoDetails
                 ?.optString("lengthSeconds")
                 ?.toLongOrNull()
                 ?.takeIf { it > 0 }

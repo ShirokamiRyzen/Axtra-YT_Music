@@ -12,6 +12,13 @@ import io.github.axtraplugins.ryzumi.ytmusic.innertube.InnerTubeClient
 import io.github.axtraplugins.ryzumi.ytmusic.parser.YtMusicLinkParser
 import io.github.axtraplugins.ryzumi.ytmusic.parser.YtMusicParsers
 import io.github.axtraplugins.ryzumi.ytmusic.stream.YtMusicStreamResolver
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -70,6 +77,48 @@ class YtMusicParsersTest {
         )
         assertNull(YtMusicLinkParser.parse("https://open.spotify.com/track/123"))
         assertNull(YtMusicLinkParser.parse("just a normal search query"))
+    }
+
+    @Test
+    fun linkParserRespectsAllowNonMusicFlag() {
+        assertEquals(
+            NetLink.Song("ytmusic:dQw4w9WgXcQ", null),
+            YtMusicLinkParser.parse("https://music.youtube.com/watch?v=dQw4w9WgXcQ", allowNonMusic = false),
+        )
+        assertEquals(
+            NetLink.Playlist("PL123"),
+            YtMusicLinkParser.parse("https://music.youtube.com/playlist?list=PL123", allowNonMusic = false),
+        )
+        assertEquals(
+            NetLink.Album("MPREb_12345"),
+            YtMusicLinkParser.parse("https://music.youtube.com/browse/MPREb_12345", allowNonMusic = false),
+        )
+        assertEquals(
+            NetLink.Song("ytmusic:dQw4w9WgXcQ", null),
+            YtMusicLinkParser.parse("ytmusic:dQw4w9WgXcQ", allowNonMusic = false),
+        )
+
+        assertNull(YtMusicLinkParser.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ", allowNonMusic = false))
+        assertNull(YtMusicLinkParser.parse("https://youtu.be/dQw4w9WgXcQ", allowNonMusic = false))
+        assertNull(YtMusicLinkParser.parse("https://www.youtube.com/shorts/dQw4w9WgXcQ", allowNonMusic = false))
+        assertNull(YtMusicLinkParser.parse("https://www.youtube.com/live/dQw4w9WgXcQ", allowNonMusic = false))
+
+        assertEquals(
+            NetLink.Song("ytmusic:dQw4w9WgXcQ", null),
+            YtMusicLinkParser.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ", allowNonMusic = true),
+        )
+        assertEquals(
+            NetLink.Song("ytmusic:dQw4w9WgXcQ", null),
+            YtMusicLinkParser.parse("https://youtu.be/dQw4w9WgXcQ", allowNonMusic = true),
+        )
+        assertEquals(
+            NetLink.Song("ytmusic:dQw4w9WgXcQ", null),
+            YtMusicLinkParser.parse("https://www.youtube.com/shorts/dQw4w9WgXcQ", allowNonMusic = true),
+        )
+        assertEquals(
+            NetLink.Song("ytmusic:dQw4w9WgXcQ", null),
+            YtMusicLinkParser.parse("https://www.youtube.com/live/dQw4w9WgXcQ", allowNonMusic = true),
+        )
     }
 
     @Test
@@ -1021,6 +1070,7 @@ class YtMusicParsersTest {
             seedTrack = seed,
             radioTracks = radio,
             relatedTracks = related,
+            pureMode = false,
         )
 
         assertTrue(queue.none { it.uri == "ytmusic:seed_mv" })
@@ -1033,5 +1083,206 @@ class YtMusicParsersTest {
         // Verify seed artist is not clustered back-to-back at the very top
         assertEquals("RADWIMPS", queue[0].artist)
         assertTrue("Expected non-RADWIMPS artist spaced in between", queue[1].artist != "RADWIMPS")
+    }
+
+    @Test
+    fun buildSimilarQueuePureModePreservesExactYtMusicOrder() {
+        val seed = NetTrack("ytmusic:seed", "Sparkle", "RADWIMPS", 410_000L, null)
+        val radio = listOf(
+            NetTrack("ytmusic:seed_mv", "Sparkle (Music Video)", "RADWIMPS", 410_000L, null),
+            NetTrack("ytmusic:r1", "Zenzenzense", "RADWIMPS", 240_000L, null),
+            NetTrack("ytmusic:r2", "Nandemonaiya", "RADWIMPS", 340_000L, null),
+            NetTrack("ytmusic:karaoke", "Sparkle (Karaoke Version)", "Party Tyme", 200_000L, null),
+            NetTrack("ytmusic:r3", "Lemon", "Kenshi Yonezu", 255_000L, null),
+            NetTrack("ytmusic:r4", "Idol", "YOASOBI", 213_000L, null),
+        )
+        val related = listOf(
+            NetTrack("ytmusic:rel1", "Kataomoi", "Aimer", 0L, null),
+        )
+
+        val queue = YtMusicNetworkSource.buildSimilarQueue(
+            seedVideoId = "seed",
+            seedTrack = seed,
+            radioTracks = radio,
+            relatedTracks = related,
+            pureMode = true,
+        )
+
+        assertEquals(
+            listOf("ytmusic:r1", "ytmusic:r2", "ytmusic:karaoke", "ytmusic:r3", "ytmusic:r4"),
+            queue.map { it.uri },
+        )
+
+        val tinyQueue = YtMusicNetworkSource.buildSimilarQueue(
+            seedVideoId = "seed",
+            seedTrack = seed,
+            radioTracks = radio.take(2),
+            relatedTracks = related,
+            pureMode = true,
+        )
+        assertEquals(
+            listOf("ytmusic:r1", "ytmusic:rel1"),
+            tinyQueue.map { it.uri },
+        )
+    }
+
+    @Test
+    fun similarChainsContinuationsAndTailReseedForLongQueue() = runBlocking {
+        fun nextRadioPageJson(
+            tracks: List<Triple<String, String, String>>,
+            continuation: String? = null,
+        ): String {
+            val contents = JSONArray()
+            for ((vid, title, artist) in tracks) {
+                contents.put(
+                    JSONObject().put(
+                        "playlistPanelVideoRenderer",
+                        JSONObject()
+                            .put("videoId", vid)
+                            .put("title", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", title))))
+                            .put("longBylineText", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", artist))))
+                            .put("lengthText", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "3:30")))),
+                    ),
+                )
+            }
+            val panel = JSONObject().put("contents", contents)
+            if (continuation != null) {
+                panel.put(
+                    "continuations",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "nextRadioContinuationData",
+                            JSONObject().put("continuation", continuation),
+                        ),
+                    ),
+                )
+            }
+            return JSONObject().put(
+                "contents",
+                JSONObject().put(
+                    "singleColumnMusicWatchNextResultsRenderer",
+                    JSONObject().put(
+                        "tabbedRenderer",
+                        JSONObject().put(
+                            "watchNextTabbedResultsRenderer",
+                            JSONObject().put(
+                                "tabs",
+                                JSONArray().put(
+                                    JSONObject().put(
+                                        "tabRenderer",
+                                        JSONObject().put(
+                                            "content",
+                                            JSONObject().put(
+                                                "musicQueueRenderer",
+                                                JSONObject().put(
+                                                    "content",
+                                                    JSONObject().put("playlistPanelRenderer", panel),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ).toString()
+        }
+
+        fun nextContinuationJson(
+            tracks: List<Triple<String, String, String>>,
+            continuation: String? = null,
+        ): String {
+            val contents = JSONArray()
+            for ((vid, title, artist) in tracks) {
+                contents.put(
+                    JSONObject().put(
+                        "playlistPanelVideoRenderer",
+                        JSONObject()
+                            .put("videoId", vid)
+                            .put("title", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", title))))
+                            .put("shortBylineText", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", artist))))
+                            .put("lengthText", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "3:30")))),
+                    ),
+                )
+            }
+            val panel = JSONObject().put("contents", contents)
+            if (continuation != null) {
+                panel.put(
+                    "continuations",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "nextRadioContinuationData",
+                            JSONObject().put("continuation", continuation),
+                        ),
+                    ),
+                )
+            }
+            return JSONObject().put(
+                "continuationContents",
+                JSONObject().put("playlistPanelContinuation", panel),
+            ).toString()
+        }
+
+        val fakeHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val buf = Buffer()
+                req.body?.writeTo(buf)
+                val reqJson = JSONObject(buf.readUtf8())
+                val playlistId = reqJson.optString("playlistId")
+                val contToken = reqJson.optString("continuation")
+
+                val respJson = when {
+                    contToken == "CONT_1" -> nextContinuationJson(
+                        listOf(
+                            Triple("t4", "Track 4", "Artist 4"),
+                            Triple("t5", "Track 5", "Artist 5"),
+                            Triple("t6", "Track 6", "Artist 6"),
+                        ),
+                    )
+                    contToken == "CONT_2" -> nextContinuationJson(
+                        listOf(
+                            Triple("t10", "Track 10", "Artist 10"),
+                            Triple("t11", "Track 11", "Artist 11"),
+                        ),
+                    )
+                    playlistId == "RDAMVMseed" -> nextRadioPageJson(
+                        listOf(
+                            Triple("t1", "Track 1", "Artist 1"),
+                            Triple("t2", "Track 2", "Artist 2"),
+                            Triple("t3", "Track 3", "Artist 3"),
+                        ),
+                        continuation = "CONT_1",
+                    )
+                    playlistId == "RDAMVMt6" -> nextRadioPageJson(
+                        listOf(
+                            Triple("t7", "Track 7", "Artist 7"),
+                            Triple("t8", "Track 8", "Artist 8"),
+                            Triple("t9", "Track 9", "Artist 9"),
+                        ),
+                        continuation = "CONT_2",
+                    )
+                    else -> nextRadioPageJson(emptyList())
+                }
+
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(respJson.toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val client = InnerTubeClient(testConfig, http = fakeHttp)
+        val source = YtMusicNetworkSource(testConfig, client = client)
+        val result = source.similar("ytmusic:seed")
+
+        assertEquals(
+            (1..11).map { "ytmusic:t$it" },
+            result.map { it.uri },
+        )
     }
 }

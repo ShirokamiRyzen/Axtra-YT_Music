@@ -39,17 +39,21 @@ class YtMusicNetworkSource(
 
         // If the user pasted a YouTube / YouTube Music link directly into the plugin search bar,
         // resolve it immediately instead of sending the raw URL to YouTube's text search.
-        YtMusicLinkParser.parse(trimmed)?.let { parsedLink ->
+        YtMusicLinkParser.parse(trimmed, allowNonMusic = config.allowNonMusic)?.let { parsedLink ->
             resolveLinkAsSearchResults(parsedLink, kind)?.let { return@withContext it }
         }
 
         // Support explicit `video:` / `mv:` prefix in Songs tab to search YouTube Music Videos directly
+        var effectiveQuery = trimmed
         if (kind == NetKind.SONGS) {
             val videoQuery = stripVideoPrefix(trimmed)
             if (videoQuery != null) {
                 if (videoQuery.isEmpty()) return@withContext emptyList()
-                val videoResp = client.search(videoQuery, SearchParams.VIDEOS)
-                return@withContext YtMusicParsers.parseSearch(videoResp, NetKind.SONGS)
+                if (config.allowNonMusic) {
+                    val videoResp = client.search(videoQuery, SearchParams.VIDEOS)
+                    return@withContext YtMusicParsers.parseSearch(videoResp, NetKind.SONGS)
+                }
+                effectiveQuery = videoQuery
             }
         }
 
@@ -60,12 +64,12 @@ class YtMusicNetworkSource(
             NetKind.PLAYLISTS -> SearchParams.COMMUNITY_PLAYLISTS
         }
 
-        val response = client.search(trimmed, params)
+        val response = client.search(effectiveQuery, params)
         val results = YtMusicParsers.parseSearch(response, kind)
 
-        if (kind == NetKind.SONGS && config.includeVideosInSearch) {
+        if (kind == NetKind.SONGS && config.allowNonMusic && config.includeVideosInSearch) {
             val videoHits = runCatching {
-                val videoResp = client.search(trimmed, SearchParams.VIDEOS)
+                val videoResp = client.search(effectiveQuery, SearchParams.VIDEOS)
                 YtMusicParsers.parseSearch(videoResp, NetKind.SONGS)
             }.getOrDefault(emptyList())
             if (videoHits.isNotEmpty()) {
@@ -74,7 +78,7 @@ class YtMusicNetworkSource(
         }
 
         if (kind == NetKind.PLAYLISTS && results.isEmpty()) {
-            val featured = client.search(trimmed, SearchParams.FEATURED_PLAYLISTS)
+            val featured = client.search(effectiveQuery, SearchParams.FEATURED_PLAYLISTS)
             return@withContext YtMusicParsers.parseSearch(featured, kind)
         }
         results
@@ -174,17 +178,57 @@ class YtMusicNetworkSource(
     override suspend fun similar(uri: String): List<NetTrack> = withContext(Dispatchers.IO) {
         val videoId = requireVideoId(uri)
         val startedAt = System.currentTimeMillis()
+        val seenUris = HashSet<String>().apply { add(NetUris.of(YtMusicParsers.SCHEME, videoId)) }
+        val usedSeeds = HashSet<String>().apply { add(videoId) }
+        val seenTokens = HashSet<String>()
+        val radioTracks = mutableListOf<NetTrack>()
+        var uniqueRadioCount = 0
+        var contPages = 0
+
+        fun appendTracks(tracks: List<NetTrack>): Int {
+            var added = 0
+            for (t in tracks) {
+                radioTracks.add(t)
+                if (seenUris.add(t.uri)) {
+                    uniqueRadioCount++
+                    added++
+                }
+            }
+            return added
+        }
+
+        fun drainContinuations(initialToken: String?, currentSeedId: String): Int {
+            var token = initialToken
+            var totalAdded = 0
+            while (
+                uniqueRadioCount < TARGET_RADIO_TRACKS &&
+                token != null &&
+                contPages < MAX_RADIO_CONTINUATION_PAGES &&
+                System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS
+            ) {
+                if (!seenTokens.add(token)) break
+                val contResp = runCatching { client.next(continuation = token) }.getOrNull() ?: break
+                val contPage = YtMusicParsers.parseNextRadioContinuation(contResp, seedVideoId = currentSeedId)
+                val added = appendTracks(contPage.tracks)
+                contPages++
+                totalAdded += added
+                token = contPage.continuation
+                if (added == 0) break
+            }
+            return totalAdded
+        }
+
         val response = client.next(videoId = videoId, playlistId = "RDAMVM$videoId")
         val primary = YtMusicParsers.parseNextRadioPage(response, seedVideoId = videoId)
+        appendTracks(primary.tracks)
 
-        val radioTracks = primary.tracks.toMutableList()
         var continuation = primary.continuation
         var relatedBrowseId = primary.relatedBrowseId
         var seedTrack = primary.seedTrack
         var automix = primary.automix
 
         // 1. Automix fallback if RDAMVM returned very few tracks
-        if (radioTracks.size < MIN_PRIMARY_RADIO_TRACKS && System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS) {
+        if (uniqueRadioCount < MIN_PRIMARY_RADIO_TRACKS && System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS) {
             if (automix == null) {
                 val fallbackResp = runCatching { client.next(videoId = videoId) }.getOrNull()
                 if (fallbackResp != null) {
@@ -205,7 +249,7 @@ class YtMusicNetworkSource(
                 }.getOrNull()
                 if (automixResp != null) {
                     val automixPage = YtMusicParsers.parseNextRadioPage(automixResp, seedVideoId = videoId)
-                    radioTracks.addAll(automixPage.tracks)
+                    appendTracks(automixPage.tracks)
                     if (continuation == null) continuation = automixPage.continuation
                     if (relatedBrowseId == null) relatedBrowseId = automixPage.relatedBrowseId
                     if (seedTrack == null) seedTrack = automixPage.seedTrack
@@ -213,18 +257,43 @@ class YtMusicNetworkSource(
             }
         }
 
-        // 2. Fetch one radio continuation page when queue is below target size
-        val contToken = continuation
-        if (radioTracks.size < TARGET_RADIO_TRACKS && contToken != null && System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS) {
-            val contResp = runCatching { client.next(continuation = contToken) }.getOrNull()
-            if (contResp != null) {
-                val contPage = YtMusicParsers.parseNextRadioContinuation(contResp, seedVideoId = videoId)
-                radioTracks.addAll(contPage.tracks)
+        // 2. Drain multi-page radio continuations
+        drainContinuations(continuation, videoId)
+
+        // 3. Tail-reseed from the last unused track to build a deep overnight queue
+        var reseedCount = 0
+        while (
+            uniqueRadioCount < TARGET_RADIO_TRACKS &&
+            reseedCount < MAX_RADIO_RESEEDS &&
+            System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS
+        ) {
+            var nextSeedId: String? = null
+            for (i in radioTracks.indices.reversed()) {
+                val candidateId = NetUris.idOf(radioTracks[i].uri)?.takeIf { it.isNotBlank() } ?: continue
+                if (candidateId !in usedSeeds) {
+                    nextSeedId = candidateId
+                    break
+                }
             }
+            if (nextSeedId == null) break
+            usedSeeds.add(nextSeedId)
+            reseedCount++
+
+            val reseedResp = runCatching {
+                client.next(videoId = nextSeedId, playlistId = "RDAMVM$nextSeedId")
+            }.getOrNull() ?: break
+            val reseedPage = YtMusicParsers.parseNextRadioPage(reseedResp, seedVideoId = nextSeedId)
+            val addedFromSeed = appendTracks(reseedPage.tracks)
+            val addedFromCont = drainContinuations(reseedPage.continuation, nextSeedId)
+            if (addedFromSeed + addedFromCont == 0) break
         }
 
-        // 3. Enrich with "You might also like" from the Related tab (MPTRt_...)
-        val relatedTracks = if (relatedBrowseId != null && System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS) {
+        // 4. Enrich with "You might also like" from the Related tab (MPTRt_...) when needed
+        val relatedTracks = if (
+            (!config.pureYtMusicRadio || uniqueRadioCount < MIN_PRIMARY_RADIO_TRACKS) &&
+            relatedBrowseId != null &&
+            System.currentTimeMillis() - startedAt < SIMILAR_BUDGET_MS
+        ) {
             runCatching {
                 val relResp = client.browse(browseId = relatedBrowseId)
                 YtMusicParsers.parseRelatedSongs(relResp, seedVideoId = videoId)
@@ -238,6 +307,8 @@ class YtMusicNetworkSource(
             seedTrack = seedTrack,
             radioTracks = radioTracks,
             relatedTracks = relatedTracks,
+            maxTracks = MAX_SIMILAR_TRACKS,
+            pureMode = config.pureYtMusicRadio,
         )
     }
 
@@ -288,7 +359,8 @@ class YtMusicNetworkSource(
         streamResolver.resolve(videoId)
     }
 
-    override suspend fun link(text: String): NetLink? = YtMusicLinkParser.parse(text)
+    override suspend fun link(text: String): NetLink? =
+        YtMusicLinkParser.parse(text, allowNonMusic = config.allowNonMusic)
 
     override suspend fun lyrics(uri: String): NetLyrics? = withContext(Dispatchers.IO) {
         val videoId = requireVideoId(uri)
@@ -521,10 +593,12 @@ class YtMusicNetworkSource(
         private const val TOP_SONGS_BEFORE_VIDEOS = 5
         private const val MAX_MERGED_VIDEOS = 8
         private const val MAX_FIND_RESULTS = 5
-        private const val SIMILAR_BUDGET_MS = 18_000L
+        private const val SIMILAR_BUDGET_MS = 20_000L
         private const val MIN_PRIMARY_RADIO_TRACKS = 5
-        private const val TARGET_RADIO_TRACKS = 80
-        private const val MAX_SIMILAR_TRACKS = 100
+        private const val TARGET_RADIO_TRACKS = 200
+        private const val MAX_SIMILAR_TRACKS = 200
+        private const val MAX_RADIO_CONTINUATION_PAGES = 10
+        private const val MAX_RADIO_RESEEDS = 5
         private const val RADIO_HEAD_COUNT = 4
         private const val ARTIST_MIN_GAP = 2
         private const val MAX_SEED_ARTIST_IN_TOP_WINDOW = 3
@@ -547,6 +621,7 @@ class YtMusicNetworkSource(
             radioTracks: List<NetTrack>,
             relatedTracks: List<NetTrack>,
             maxTracks: Int = MAX_SIMILAR_TRACKS,
+            pureMode: Boolean = true,
         ): List<NetTrack> {
             val seedUri = NetUris.of(YtMusicParsers.SCHEME, seedVideoId)
             val seedSignature = seedTrack?.let(::trackDedupeKey)
@@ -569,6 +644,14 @@ class YtMusicNetworkSource(
 
             val dedupedRadio = dedupe(radioTracks)
             val dedupedRelated = dedupe(relatedTracks)
+
+            if (pureMode) {
+                return if (dedupedRadio.size >= MIN_PRIMARY_RADIO_TRACKS) {
+                    dedupedRadio.take(maxTracks)
+                } else {
+                    (dedupedRadio + dedupedRelated).take(maxTracks)
+                }
+            }
 
             val combinedCount = dedupedRadio.size + dedupedRelated.size
             val cleanRadio = filterQueueNoise(dedupedRadio, seedIsNoise, combinedCount)

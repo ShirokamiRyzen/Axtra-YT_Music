@@ -22,6 +22,8 @@
     <string name="client_ios">iOS</string>
     <string name="offline_cache_label">Allow offline cache in Axtra MP (Keep)</string>
     <string name="include_videos_label">Include YouTube Videos in Song search (also supports video: / mv: prefix)</string>
+    <string name="pure_yt_radio_label">Pure YouTube Music radio order (keep exact YT Music queue without local reordering)</string>
+    <string name="allow_non_music_label">Allow play non music eg: youtube video</string>
 
     <string name="account_section">Account (Optional)</string>
     <string name="sign_in_google">Sign in with Google</string>

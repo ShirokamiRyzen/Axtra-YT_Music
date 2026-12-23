@@ -134,6 +134,20 @@
             android:layout_marginTop="6dp"
             android:text="@string/include_videos_label" />
 
+        <CheckBox
+            android:id="@+id/checkbox_pure_yt_radio"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/pure_yt_radio_label" />
+
+        <CheckBox
+            android:id="@+id/checkbox_allow_non_music"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/allow_non_music_label" />
+
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"

@@ -78,6 +78,8 @@ class SettingsActivity : Activity() {
     private lateinit var clientSpinner: Spinner
     private lateinit var offlineCacheCheckBox: CheckBox
     private lateinit var includeVideosCheckBox: CheckBox
+    private lateinit var pureYtRadioCheckBox: CheckBox
+    private lateinit var allowNonMusicCheckBox: CheckBox
     private lateinit var loggedOutContainer: LinearLayout
     private lateinit var loginGoogleButton: Button
     private lateinit var cookieInput: EditText
@@ -119,6 +121,8 @@ class SettingsActivity : Activity() {
         clientSpinner = findViewById(R.id.spinner_client)
         offlineCacheCheckBox = findViewById(R.id.checkbox_offline_cache)
         includeVideosCheckBox = findViewById(R.id.checkbox_include_videos)
+        pureYtRadioCheckBox = findViewById(R.id.checkbox_pure_yt_radio)
+        allowNonMusicCheckBox = findViewById(R.id.checkbox_allow_non_music)
         loggedOutContainer = findViewById(R.id.account_logged_out_container)
         loginGoogleButton = findViewById(R.id.btn_login_google)
         cookieInput = findViewById(R.id.input_cookie)
@@ -230,6 +234,16 @@ class SettingsActivity : Activity() {
         includeVideosCheckBox.setOnCheckedChangeListener { _, isChecked ->
             config.includeVideosInSearch = isChecked
         }
+        pureYtRadioCheckBox.isChecked = config.pureYtMusicRadio
+        pureYtRadioCheckBox.setOnCheckedChangeListener { _, isChecked ->
+            config.pureYtMusicRadio = isChecked
+        }
+        allowNonMusicCheckBox.isChecked = config.allowNonMusic
+        includeVideosCheckBox.isEnabled = config.allowNonMusic
+        allowNonMusicCheckBox.setOnCheckedChangeListener { _, isChecked ->
+            config.allowNonMusic = isChecked
+            includeVideosCheckBox.isEnabled = isChecked
+        }
     }
 
     private fun setupCookieControls() {
@@ -331,6 +345,8 @@ class SettingsActivity : Activity() {
                         override val streamClient = config.streamClient
                         override val allowOfflineCache = config.allowOfflineCache
                         override val includeVideosInSearch = config.includeVideosInSearch
+                        override val pureYtMusicRadio = config.pureYtMusicRadio
+                        override val allowNonMusic = config.allowNonMusic
                         override val cookie: String = rawCookie
                         override val languageCode = config.languageCode
                         override val countryCode = config.countryCode
@@ -746,7 +762,7 @@ class SettingsActivity : Activity() {
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: "1.7.1"
+            ?: "1.8.0"
 
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= 33 &&

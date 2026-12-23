@@ -20,7 +20,7 @@ object YtMusicLinkParser {
         "youtu.be",
     )
 
-    fun parse(text: String): NetLink? {
+    fun parse(text: String, allowNonMusic: Boolean = true): NetLink? {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
 
@@ -42,6 +42,7 @@ object YtMusicLinkParser {
         val url = withScheme.trimEnd('.', ',', ')', ']', '!', '?').toHttpUrlOrNull() ?: return null
         val host = url.host.lowercase()
         if (host !in YOUTUBE_HOSTS) return null
+        if (!allowNonMusic && host != "music.youtube.com") return null
 
         val segments = url.pathSegments.filter { it.isNotBlank() }
 
@@ -61,6 +62,7 @@ object YtMusicLinkParser {
             }
 
             "shorts", "live", "embed", "v" -> {
+                if (!allowNonMusic) return null
                 val videoId = segments.getOrNull(1)?.takeIf { VIDEO_ID_REGEX.matches(it) } ?: return null
                 NetLink.Song(NetUris.of(SCHEME, videoId), null)
             }
